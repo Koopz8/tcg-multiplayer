@@ -106,8 +106,10 @@ if (-not $NoBuild) {
     }
 
     Head "Rig"
-    & $dotnet run -c Release --project (Join-Path $Root "TcgRig") | Select-Object -Last 3
-    if ($LASTEXITCODE -ne 0) { Fail "The rig failed. Not deploying." }
+    $rig = & $dotnet run -c Release --project (Join-Path $Root "TcgRig")
+    $rigExit = $LASTEXITCODE
+    $rig | Where-Object { $_ -match 'FAIL|passed' } | ForEach-Object { Say $_.Trim() }
+    if ($rigExit -ne 0) { $rig | Select-Object -Last 20 | ForEach-Object { Say $_ }; Fail "The rig failed. Not deploying." }
 
     Head "Build + deploy"
     & $dotnet build (Join-Path $Root "TcgMultiplayer") -c Release -nologo -v q "-p:TcgGameDir=$GameDir"
