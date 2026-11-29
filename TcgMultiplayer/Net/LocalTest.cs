@@ -40,16 +40,59 @@ namespace TcgMultiplayer.Net
         public static int Slot { get { return Transport != null ? Transport.Slot : -1; } }
         public static bool IsHostWindow { get { return Active && LanAddressing.IsHostSlot(Slot); } }
 
-        public static bool RequestedOnCommandLine()
+        /// <summary>
+        /// Hosts (window 1) or joins window 1 (window 2+) on its own as soon as
+        /// the player is standing in the world. Saves a click per window per
+        /// launch, and lets tools/dev.ps1 bring a whole test up in one go.
+        /// </summary>
+        public const string AutoFlag = "--tcgmp-auto";
+
+        // The host stamps this when it has actually hosted, so a guest never
+        // joins a window that is still sitting at the title screen.
+        private const string AutoHostKey = "autohost";
+
+        public static bool RequestedOnCommandLine() { return HasArg(CommandLineFlag); }
+
+        private static bool HasArg(string flag)
         {
             try
             {
                 var args = Environment.GetCommandLineArgs();
                 for (int i = 0; i < args.Length; i++)
-                    if (string.Equals(args[i], CommandLineFlag, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase)) return true;
             }
             catch { }
             return false;
+        }
+
+        private static int _auto = -1;          // -1 not read yet, 0 off, 1 on
+        private static bool _autoDone;
+        private static float _nextAutoAt;
+
+        /// <summary>Called every frame from the net tick. Does nothing without --tcgmp-auto.</summary>
+        public static void AutoConnect(Session s, bool inWorld)
+        {
+            if (!Active || _autoDone || s == null || Lobby == null) return;
+            if (_auto < 0) _auto = HasArg(AutoFlag) ? 1 : 0;
+            if (_auto == 0) { _autoDone = true; return; }
+            if (!inWorld || !s.Ready) return;
+            if (s.State != SessionState.Offline) { _autoDone = true; return; }
+            if (Time.realtimeSinceStartup < _nextAutoAt) return;
+            _nextAutoAt = Time.realtimeSinceStartup + 2f;
+
+            if (IsHostWindow)
+            {
+                Plugin.Log("Local test mode: " + AutoFlag + " - hosting on our own.");
+                s.Host(Plugin.MaxPlayers);
+                Lobby.SetLobbyData(LanLobbyBackend.TheLobby, AutoHostKey, DateTime.Now.ToString("o"));
+                _autoDone = true;
+            }
+            else if (Lobby.GetLobbyData(LanLobbyBackend.TheLobby, AutoHostKey).Length > 0)
+            {
+                Plugin.Log("Local test mode: " + AutoFlag + " - window 1 is hosting, joining it.");
+                s.Join(LanLobbyBackend.TheLobby);
+                _autoDone = true;
+            }
         }
 
         /// <summary>
@@ -131,6 +174,11 @@ namespace TcgMultiplayer.Net
                 transport.Dispose();
                 return false;
             }
+
+            // A stamp left by an earlier run would let window 2 join before
+            // this window has hosted.
+            if (LanAddressing.IsHostSlot(transport.Slot))
+                backend.SetLobbyData(LanLobbyBackend.TheLobby, AutoHostKey, "");
 
             Transport = transport;
             Lobby = backend;
