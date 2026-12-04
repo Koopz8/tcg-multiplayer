@@ -322,7 +322,7 @@ namespace TcgMultiplayer
             // The local lobby's presence files are read and written here, on the
             // same beat as the session, so a window that closed is noticed by
             // the same pass that would have noticed a Steam member leaving.
-            _doNet = () => { LocalTest.Tick(); _session.Tick(); };
+            _doNet = () => { LocalTest.Tick(); _session.Tick(); LocalTest.AutoConnect(_session, _avatars.RigReady); };
             _doAvatars = () => _avatars.Tick();
             _doMachines = () => _machines.Tick();
             _doMachinesLate = () => _machines.LateTick();
