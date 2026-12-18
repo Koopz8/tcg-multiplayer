@@ -99,6 +99,8 @@ namespace TcgMultiplayer.Game
             /// <summary>Objects we built because the owner's round spawned them and ours didn't.</summary>
             public readonly List<GameObject> Spawned = new List<GameObject>();
             public readonly HashSet<string> SpawnGaveUp = new HashSet<string>();
+            /// <summary>Our copies of things the owner's round spawned beside the machine, by "~near/" key.</summary>
+            public readonly Dictionary<string, GameObject> Near = new Dictionary<string, GameObject>();
         }
         private sealed class Ease
         {
@@ -438,7 +440,16 @@ namespace TcgMultiplayer.Game
                 if (hasCol) col = new Color(r.ReadByte() / 255f, r.ReadByte() / 255f, r.ReadByte() / 255f, r.ReadByte() / 255f);
 
                 Transform tr;
-                if (key != null)
+                if (key != null && key.StartsWith(UnsentMovers.NearPrefix, StringComparison.Ordinal))
+                {
+                    // Spawned at the top of the scene beside the machine
+                    // (Speed Drop's balls). Ours is built from the same
+                    // prefab, also at the top, and goes when theirs goes.
+                    tr = NearFor(m, w, key, on, pos, rot);
+                    if (tr == null) { w.MoverIds.Remove(id); continue; }
+                    w.MoverIds[id] = tr;
+                }
+                else if (key != null)
                 {
                     if (w.AllByKey == null) w.AllByKey = IndexAll(m.Play);
                     if ((!w.AllByKey.TryGetValue(key, out tr) || tr == null) && SpawnFor(m, w, key))
@@ -537,6 +548,52 @@ namespace TcgMultiplayer.Game
         }
         public static int MoverSpawns;
 
+        /// <summary>
+        /// Our copy of one of the owner's "~near/" spawns: built from the prefab
+        /// the first time it's named, at the top of the scene where theirs is,
+        /// FSMs off and 2D physics held so it only goes where we're told.
+        /// "Off" means theirs is gone: ours is destroyed and null comes back.
+        /// </summary>
+        private static Transform NearFor(Machine m, Watched w, string key, bool on, Vector3 pos, Quaternion rot)
+        {
+            GameObject go;
+            w.Near.TryGetValue(key, out go);
+            if (!on)
+            {
+                if (go != null) { try { UnityEngine.Object.Destroy(go); } catch { } }
+                w.Near.Remove(key);
+                return null;
+            }
+            if (go != null) return go.transform;
+
+            string seg = key.Substring(UnsentMovers.NearPrefix.Length);
+            int hash = seg.IndexOf('#');
+            string name = hash >= 0 ? seg.Substring(0, hash) : seg;
+            if (!name.EndsWith("(Clone)", StringComparison.Ordinal)) return null;
+            string bare = name.Substring(0, name.Length - "(Clone)".Length);
+            if (w.SpawnGaveUp.Contains("~near:" + bare)) return null;
+            var src = LooseItems.FindPrefab(bare, true);
+            if (src == null)
+            {
+                w.SpawnGaveUp.Add("~near:" + bare);
+                Plugin.Log("Can't show " + m.Label + "'s " + name + ": no loaded prefab by that name.");
+                return null;
+            }
+            try { go = UnityEngine.Object.Instantiate(src, pos, rot); }
+            catch (Exception ex) { w.SpawnGaveUp.Add("~near:" + bare); Plugin.Warn("Couldn't build " + name + " for " + m.Label + ": " + ex.Message); return null; }
+            go.name = "TCGMP_Near_" + bare;   // no "(Clone)": nothing of ours may look spawned
+            var fsms = go.GetComponentsInChildren<PlayMakerFSM>(true);
+            for (int f = 0; f < fsms.Length; f++) if (fsms[f] != null) fsms[f].enabled = false;
+            Quiet.Hold2D(go.transform, w.Sim2DWas);
+            w.Near[key] = go;
+            w.Spawned.Add(go);
+            NearSpawns++;
+            if (NearSpawns <= 3 || NearSpawns % 50 == 0)
+                Plugin.Log("Built " + m.Label + "'s " + name + " beside it (" + NearSpawns + " so far) - the owner's round dropped one.");
+            return go.transform;
+        }
+        public static int NearSpawns;
+
         /// <summary>Every transform under the root by the same path the owner names them by.</summary>
         private static Dictionary<string, Transform> IndexAll(Transform root)
         {
@@ -616,6 +673,7 @@ namespace TcgMultiplayer.Game
             for (int i = 0; i < w.Spawned.Count; i++)
                 if (w.Spawned[i] != null) { try { UnityEngine.Object.Destroy(w.Spawned[i]); } catch { } }
             w.Spawned.Clear();
+            w.Near.Clear();
             foreach (var kv in w.OriginalRot)
                 if (kv.Key != null) kv.Key.localRotation = kv.Value;
             foreach (var kv in w.OriginalPos)

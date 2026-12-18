@@ -154,6 +154,98 @@ namespace TcgMultiplayer.Game
             public Vector3 SentPos;
             public Quaternion SentRot;
             public bool SentOn;
+            /// <summary>Spawned at the top of the scene near the machine, not under it (Speed Drop's balls).</summary>
+            public bool Near;
+            /// <summary>A near part that's gone: its "off" has been said and its slot can go to a new one.</summary>
+            public bool Gone;
+        }
+
+        // ------------------------------------------------ spawned nearby, 2D
+        // Speed Drop's "Drop Ball" makes each ball with no parent, and they're
+        // Rigidbody2D. The physics stream's near-walk only looks for 3D bodies
+        // and this walk only looked under the machine, so neither ever saw a
+        // ball: the watcher got a turntable with nothing on it. Unparented
+        // "(Clone)" 2D bodies within a few metres now ride here, keyed
+        // "~near/name#n" with n counting up for the whole lease, so a key never
+        // comes back for a different ball. Their pose is their world pose.
+        public const string NearPrefix = "~near/";
+        private const float NearRadius = 3f;
+        private const float NearScanEvery = 0.25f;
+        private float _nearScanAt;
+        private readonly Dictionary<string, int> _nearSeq = new Dictionary<string, int>();
+        private static Type _rb2d;
+        private static bool _rb2dLooked;
+
+        private static Type Rb2DType()
+        {
+            if (_rb2dLooked) return _rb2d;
+            _rb2dLooked = true;
+            _rb2d = Type.GetType("UnityEngine.Rigidbody2D, UnityEngine.Physics2DModule", false);
+            if (_rb2d == null)
+            {
+                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    try { _rb2d = a.GetType("UnityEngine.Rigidbody2D", false); } catch { }
+                    if (_rb2d != null) break;
+                }
+            }
+            return _rb2d;
+        }
+
+        private void ScanNear(Machine m)
+        {
+            var ty = Rb2DType();
+            if (ty == null) return;
+            _parts.RemoveAll(p => p.Near && p.Gone);
+            UnityEngine.Object[] all;
+            try { all = UnityEngine.Object.FindObjectsOfType(ty); } catch { return; }
+            var centre = m.Root.position;
+            for (int i = 0; i < all.Length; i++)
+            {
+                var c = all[i] as Component;
+                if (c == null) continue;
+                var t = c.transform;
+                if (t.parent != null || _known.Contains(t)) continue;
+                if (!t.name.EndsWith("(Clone)", StringComparison.Ordinal)) continue;
+                if ((t.position - centre).sqrMagnitude > NearRadius * NearRadius) continue;
+                _known.Add(t);
+                int n;
+                _nearSeq.TryGetValue(t.name, out n);
+                _nearSeq[t.name] = n + 1;
+                var np = new Part
+                {
+                    T = t, Near = true,
+                    Key = NearPrefix + (n == 0 ? t.name : t.name + "#" + n),
+                    Pos = t.localPosition, Rot = t.localRotation, On = t.gameObject.activeSelf
+                };
+                np.Vis = Visual.Shown(t);
+                np.HasCol = Visual.TryColor(t, out np.Col);
+                _parts.Add(np);
+                // A ball is the point of the machine: live from the start,
+                // taking the slot of one that's gone if there is one.
+                MakeLive(np);
+                NearSeen++;
+            }
+        }
+        public int NearSeen;
+
+        private void MakeLive(Part p)
+        {
+            if (p.Live) return;
+            for (int i = 0; i < _live.Count; i++)
+            {
+                if (_live[i].Gone)
+                {
+                    p.Live = true;
+                    p.Id = (ushort)i;
+                    _live[i] = p;
+                    return;
+                }
+            }
+            if (_live.Count >= MaxLive) return;
+            p.Live = true;
+            p.Id = (ushort)_live.Count;
+            _live.Add(p);
         }
 
         private const int MaxParts = 3000;
@@ -181,11 +273,17 @@ namespace TcgMultiplayer.Game
                 _rescanAt = Time.time + RescanEvery;
                 Walk(_root, _root, "", sentByScreen);
             }
+            if (Time.time >= _nearScanAt)
+            {
+                _nearScanAt = Time.time + NearScanEvery;
+                ScanNear(m);
+            }
 
             for (int i = 0; i < _parts.Count; i++)
             {
                 var p = _parts[i];
                 if (p.T == null) continue;
+                if (p.Near && p.T.parent != null) continue;   // picked up into something; no longer ours to say
                 var lp = p.T.localPosition;
                 var lr = p.T.localRotation;
                 bool on = p.T.gameObject.activeSelf;
@@ -202,14 +300,9 @@ namespace TcgMultiplayer.Game
                     p.On = on;
                     // A part that has left the machine (the player's own club
                     // card goes back to their hand) is not the machine's.
-                    if (!p.T.IsChildOf(_root)) continue;
+                    if (!p.Near && !p.T.IsChildOf(_root)) continue;
                     p.Moves++;
-                    if (!p.Live && _live.Count < MaxLive)
-                    {
-                        p.Live = true;
-                        p.Id = (ushort)_live.Count;
-                        _live.Add(p);
-                    }
+                    MakeLive(p);
                 }
             }
         }
@@ -222,8 +315,10 @@ namespace TcgMultiplayer.Game
             _label = m.Label;
             _root = m.Play;
             _known.Clear();
+            _nearSeq.Clear();
             Walk(_root, _root, "", sentByScreen);
             _rescanAt = Time.time + RescanEvery;
+            _nearScanAt = 0f;
         }
 
         private bool Walk(Transform t, Transform root, string key, Func<Transform, bool> sentByScreen)
@@ -262,7 +357,16 @@ namespace TcgMultiplayer.Game
             for (int i = 0; i < _live.Count; i++)
             {
                 var p = _live[i];
-                if (p.T == null || !p.T.IsChildOf(_root)) continue;
+                if (p.Gone) continue;
+                if (p.Near && (p.T == null || p.T.parent != null))
+                {
+                    // The ball's been destroyed (or caught by something). If
+                    // the watcher has a copy, it needs telling once.
+                    if (p.Defined && p.SentOn) _send.Add(p);
+                    else p.Gone = true;
+                    continue;
+                }
+                if (p.T == null || (!p.Near && !p.T.IsChildOf(_root))) continue;
                 if (keyframe || !p.Defined
                     || (p.T.localPosition - p.SentPos).sqrMagnitude > 0.0005f * 0.0005f
                     || Quaternion.Angle(p.T.localRotation, p.SentRot) > 0.2f
@@ -274,6 +378,18 @@ namespace TcgMultiplayer.Game
             for (int i = 0; i < _send.Count; i++)
             {
                 var p = _send[i];
+                if (p.Near && (p.T == null || p.T.parent != null))
+                {
+                    // Its last word: the key, "off", where it was last said.
+                    p.Gone = true;
+                    p.SentOn = false;
+                    w.Write(p.Id);
+                    w.Write((byte)1);
+                    WriteStr(w, p.Key);
+                    w.Write(p.SentPos.x); w.Write(p.SentPos.y); w.Write(p.SentPos.z);
+                    w.Write(Q(p.SentRot.x)); w.Write(Q(p.SentRot.y)); w.Write(Q(p.SentRot.z)); w.Write(Q(p.SentRot.w));
+                    continue;
+                }
                 bool define = keyframe || !p.Defined;
                 p.Defined = true;
                 p.SentPos = p.T.localPosition;
