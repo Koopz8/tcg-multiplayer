@@ -134,6 +134,9 @@ namespace TcgMultiplayer.Game
             harmony.Patch(processEvent, prefix: new HarmonyMethod(
                 typeof(MachineDirector).GetMethod(nameof(OnProcessEvent),
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)));
+            harmony.Patch(processEvent, prefix: new HarmonyMethod(
+                typeof(MachineDirector).GetMethod(nameof(KeepWatchedUnbatched),
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)));
 
             // Occupancy is read straight off the game's own lifecycle states rather
             // than from any input of ours: whatever route the player took to put a
@@ -779,6 +782,49 @@ namespace TcgMultiplayer.Game
         }
 
         // ------------------------------------------------------------- mirroring
+
+        /// <summary>
+        /// A machine someone else is playing never packs itself away here.
+        ///
+        /// At rest a cabinet saves where its objects lie, hides them and draws
+        /// one combined mesh instead (BATCHER_n). The game broadcasts
+        /// "CoinsAreBatched" whenever its batcher finishes, and every cabinet's
+        /// controller answers it from whatever state it's in: INIT, "Save
+        /// Objects To Array", "BATCH COINS" to OBJECTS. On a watched claw that
+        /// fired a second after the lease began and packed 90 of the 106 balls
+        /// we were placing into a switched-off batch. The stand-ins covered
+        /// the count, but the watcher's own balls were gone from the cabinet.
+        /// That was "the balls vanish".
+        ///
+        /// Only while the owner's bodies are what's drawn. Once the lease ends,
+        /// the cabinet batches and unbatches as the game likes.
+        /// </summary>
+        private static bool KeepWatchedUnbatched(Fsm __instance, FsmEvent fsmEvent)
+        {
+            var live = _live;
+            if (live == null || !live.Enabled || __instance == null || fsmEvent == null) return true;
+            try
+            {
+                var name = fsmEvent.Name;
+                bool batching = name == "CoinsAreBatched" || name == "BATCH COINS" || name == "UNBATCH COINS";
+                if (!batching && name != "Done") return true;
+                var owner = __instance.Owner as PlayMakerFSM;
+                if (owner == null) return true;
+                var m = live._registry.Lookup(owner);
+                if (m == null || m.OwnedByMe) return true;
+                if (!live.Physics.IsSpectating(m.Id) && !(m.Owner != 0 && m.BodyCount > 0)) return true;
+                // "Done" is everywhere; only the OBJECTS controller turns it into "Combine Mesh".
+                if (!batching && __instance.GetState("Combine Mesh") == null) return true;
+                live.BatchesHeldOff++;
+                if (live._batchSaid.Add(m.Id + "/" + name))
+                    Plugin.Log("Kept " + m.Label + " from packing its objects away (" + name + " to " + owner.gameObject.name
+                               + ") — the owner's pieces are being drawn on it.");
+                return false;
+            }
+            catch { return true; }
+        }
+        public int BatchesHeldOff;
+        private readonly HashSet<string> _batchSaid = new HashSet<string>();
 
         private static void OnProcessEvent(Fsm __instance, FsmEvent fsmEvent)
         {
