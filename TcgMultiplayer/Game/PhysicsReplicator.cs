@@ -523,6 +523,13 @@ namespace TcgMultiplayer.Game
             {
                 var t = parent.GetChild(i);
                 if (IsOwnersCard(t.name) || IsOurs(t.name) || IsPlayersHands(t.name)) continue;
+                // A ride sits the player in its seat by parenting them to it:
+                // the player and every ragdoll bone then looked like part of
+                // the Ferris wheel and went out in its stream.
+                if (t.name == "PLAYER") continue;
+                // AI-driven bodies (the bumper cars' wandering cars) belong to
+                // nobody: RideSync takes them from the host for everyone.
+                if (t.GetComponent("NavMeshAgent") != null) continue;
                 string key = null;
                 if (keys != null)
                 {

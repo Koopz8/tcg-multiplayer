@@ -135,9 +135,12 @@ namespace TcgMultiplayer.Net
                 case "event": return Event(a[0], a[1], a[2]);
                 case "setstate": return SetState(a[0], a[1], a[2]);
                 case "vars": return Vars(a[0], a[1]);
+                case "tf": { var t = Need(a[0]); return PathOf(t) + " pos " + V(t.position) + " lpos " + V(t.localPosition) + " leul " + V(t.localEulerAngles) + " eul " + V(t.eulerAngles) + " frame " + Time.frameCount; }
+                case "rides": return Plugin.Rides != null ? Plugin.Rides.Report() : "no rides";
                 case "sky": return Plugin.Clock != null ? Plugin.Clock.Report() : "no clock";
                 case "globals": return Globals(a.Count > 0 ? a[0] : "");
                 case "setvar": return SetVar(a[0], a[1], a[2], a[3]);
+                case "setglobal": return SetGlobal(a[0], a[1]);
                 case "active": { var t = Need(a[0]); t.gameObject.SetActive(a[1] == "1" || a[1] == "true"); return "ok"; }
                 case "player": return PlayerInfo();
                 case "tp": return Teleport(new Vector3(F(a[0]), F(a[1]), F(a[2])), a.Count > 3 ? F(a[3]) : float.NaN);
@@ -550,6 +553,16 @@ namespace TcgMultiplayer.Net
             return n + " globals" + Environment.NewLine + sb;
         }
 
+        private static string SetGlobal(string name, string value)
+        {
+            var g = HutongGames.PlayMaker.FsmVariables.GlobalVariables;
+            var vi = g.FindFsmInt(name); if (vi != null) { vi.Value = I(value); return name + " = " + vi.Value; }
+            var vf = g.FindFsmFloat(name); if (vf != null) { vf.Value = F(value); return name + " = " + vf.Value; }
+            var vb = g.FindFsmBool(name); if (vb != null) { vb.Value = value == "1" || value == "true"; return name + " = " + vb.Value; }
+            var vs = g.FindFsmString(name); if (vs != null) { vs.Value = value; return name + " = " + vs.Value; }
+            return "no global " + name;
+        }
+
         private static string SetVar(string path, string fsm, string name, string value)
         {
             var t = Need(path);
@@ -598,9 +611,25 @@ namespace TcgMultiplayer.Net
             var fwd = t.forward; fwd.y = 0f;
             if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
             fwd.Normalize();
+            // Carnival booths face their back wall out over the edge of the
+            // world: standing "in front" dropped the player off the map and the
+            // game put them back inside the arcade. Take the first side with
+            // floor under it.
+            var right = Vector3.Cross(Vector3.up, fwd);
+            foreach (var dir in new[] { fwd, -fwd, right, -right })
+            {
+                var cand = t.position + dir * dist;
+                RaycastHit hit;
+                if (!Physics.Raycast(cand + Vector3.up * 2f, Vector3.down, out hit, 8f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                if (hit.point.y < t.position.y - 3f) continue;
+                // Stand on that floor, not at the machine's pivot height: a
+                // booth's pivot is under the ground, and a player put there
+                // falls out of the world.
+                cand.y = hit.point.y + 1.0f;   // the player's pivot is its middle, 0.9 m up
+                return Teleport(cand, Quaternion.LookRotation(-dir).eulerAngles.y) + (dir == fwd ? "" : " (front had no floor; used another side)");
+            }
             var at = t.position + fwd * dist;
-            var yaw = Quaternion.LookRotation(-fwd).eulerAngles.y;
-            return Teleport(at, yaw);
+            return Teleport(at, Quaternion.LookRotation(-fwd).eulerAngles.y) + " (no floor found on any side)";
         }
 
         private static string Look(string path)
@@ -628,9 +657,14 @@ namespace TcgMultiplayer.Net
         {
             if (_machines == null) return null;
             Machine best = null;
+            uint wantId = 0;
+            // "id:1423124002" picks one machine when several share a label (FOOD MACHINE 1).
+            bool byId = label.StartsWith("id:", StringComparison.Ordinal) && uint.TryParse(label.Substring(3), out wantId);
+
             foreach (var m in _machines())
             {
                 if (m == null || m.Root == null) continue;
+                if (byId) { if (m.Id == wantId) return m; continue; }
                 if (string.Equals(m.Label, label, StringComparison.OrdinalIgnoreCase)) return m;
                 if (best == null && m.Label != null && m.Label.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0) best = m;
             }

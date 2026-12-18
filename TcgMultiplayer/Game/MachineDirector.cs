@@ -36,6 +36,7 @@ namespace TcgMultiplayer.Game
 
         private readonly Session _session;
         private readonly MachineRegistry _registry = new MachineRegistry();
+        public IEnumerable<Machine> AllMachines { get { return _registry.All; } }
         public readonly WalletGuard Wallet = new WalletGuard();
         public readonly Rehearsal Rehearse = new Rehearsal();
         public readonly PhysicsReplicator Physics = new PhysicsReplicator();
@@ -1084,6 +1085,16 @@ namespace TcgMultiplayer.Game
             // You are not away from the thing that is carrying you, however far
             // it has taken you from where you got in.
             if (RidingMachine == m.Id || Ride.Riding == m.Id)
+            {
+                _awaySince = -1f;
+                return;
+            }
+
+            // A carnival ride seats you by parenting you to the seat: the
+            // Tower of Power lifts you thirty metres off its booth, and this
+            // gave the ride back two seconds in. Someone the game has put in
+            // a seat has not walked anywhere.
+            if (rig.Root != null && rig.Root.parent != null)
             {
                 _awaySince = -1f;
                 return;

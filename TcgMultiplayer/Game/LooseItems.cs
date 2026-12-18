@@ -216,7 +216,18 @@ namespace TcgMultiplayer.Game
             catch { return; }
 
             var roots = new List<Transform>();
-            foreach (var m in machines) if (m != null && m.Root != null) roots.Add(m.Root);
+            // The whole play area, not just the cabinet: a carnival booth's
+            // controller sits in "MACHINE 1" but its balloons spawn under the
+            // booth's GAME CNTRL, and the physics stream already sends those.
+            foreach (var m in machines)
+            {
+                if (m == null) continue;
+                if (m.Root != null) roots.Add(m.Root);
+                // Not a whole district, though: the pizza machine's play area
+                // is all of OEB_OUTSIDE.
+                if (m.Play != null && m.Play != m.Root && m.Root != null
+                    && (m.Play.position - m.Root.position).sqrMagnitude < 15f * 15f) roots.Add(m.Play);
+            }
             var player = rig.Root;
 
             for (int i = 0; i < all.Length; i++)

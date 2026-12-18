@@ -28,6 +28,7 @@ namespace TcgMultiplayer.Net
         Character = 20,    // anyone -> everyone: which character I'm playing as, once I know
         BodyProps = 21,    // anyone -> everyone: which parts of my body are switched on
         WorldClock = 22,   // host -> everyone: time of day, day count, weather
+        RideState = 23,    // host -> everyone: the carnival rides' angles and timers
     }
 
     /// <summary>

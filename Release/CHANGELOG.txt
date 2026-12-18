@@ -15,6 +15,25 @@ Next (beta, not released yet)
   they are on the player's screen, including the one they win.
 * Fixed a leftover copy of the last few balls hanging around after a round
   ended.
+* Fixed your arm getting stuck out over the Skee Ball lane after someone
+  else played it. Your own skee game was being switched back on behind
+  your back.
+* Everyone shares one clock now. Time of day, the curfew countdown, what
+  day it is and the weather all come from the host, so you're not standing
+  in the sun at 8 AM while your buddy is in the snow at 7 PM.
+* Hockey Hut's pucks are where the player's are now. The spinning table
+  was still spinning on your screen and dragging the pucks around with it.
+* Got rid of the ghost rubber bands that kept popping up next to the real
+  ones.
+* The carnival rides move together now. The Ferris wheel, Tilt-a-Whirl,
+  Raceway, Tower of Power, Pirate Boat, Swings and the bumper cars were
+  all spinning on their own on each screen, so your buddy on the Ferris
+  wheel was floating in mid air next to a gondola. Whoever is riding runs
+  the ride for everyone, and you see them in their seat.
+* The little AI bumper cars drive the same way for everyone.
+* Fixed rides kicking you off a couple seconds in. The Tower of Power
+  lifting you up counted as you walking away from it.
+* Fixed balloons in Balloon Pop being sent twice.
 
 - Kooper
 

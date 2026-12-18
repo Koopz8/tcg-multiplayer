@@ -106,6 +106,8 @@ namespace TcgMultiplayer
         private WorldState _world;
         private readonly WorldClock _clock = new WorldClock();
         internal static WorldClock Clock;
+        private readonly RideSync _rides = new RideSync();
+        internal static RideSync Rides;
         private HarmonyLib.Harmony _harmony;
         private bool _initTried;
         private float _nextInitTry;
@@ -315,7 +317,21 @@ namespace TcgMultiplayer
         // reads nicely but allocates a fresh closure on every call — seven of
         // them a frame, four hundred a second, in a game already leaning on
         // Unity's incremental collector. Cached here they cost nothing.
-        private Action _doMachinesLate;
+        private Action _doMachinesLate, _doRidesLate;
+
+        /// <summary>Does this window drive the ride called <paramref name="group"/>? Its booth's owner does; a free ride is the host's.</summary>
+        private bool RideIsMine(string group)
+        {
+            if (_session == null || _session.State != SessionState.InLobby) return false;
+            foreach (var m in _machines.AllMachines)
+            {
+                if (m.Root == null || !m.Root.name.StartsWith("RIDE_", StringComparison.Ordinal)) continue;
+                if (RideSync.GroupOf(m.Root.name) != group) continue;
+                if (m.Owner != 0) return m.OwnedByMe;
+                break;
+            }
+            return _session.IsHost;
+        }
         private Action _doInput, _doNet, _doAvatars, _doMachines, _doWorld,
                        _doHealth, _doScene, _doNameplates, _doOverlay;
 
@@ -334,12 +350,18 @@ namespace TcgMultiplayer
             _doAvatars = () => _avatars.Tick();
             _doMachines = () => _machines.Tick();
             _doMachinesLate = () => _machines.LateTick();
+            _doRidesLate = () => { if (_session.State == SessionState.InLobby) _rides.LateTick(Time.realtimeSinceStartup); };
+            _rides.IDrive = RideIsMine;
             Clock = _clock;
+            Rides = _rides;
+            _session.OnRideState += payload => _rides.Apply(payload, Time.realtimeSinceStartup);
             _session.OnWorldClock += payload => { WorldClock.Stamp s; if (WorldClock.TryDecode(payload, out s)) _clock.Apply(s); };
             _doWorld = () =>
             {
                 _world.Tick();
                 if (_session.IsHost) _session.SendWorldClock(_clock.TickHost(Time.realtimeSinceStartup));
+                var rides = _rides.Tick(Time.realtimeSinceStartup);
+                for (int i = 0; i < rides.Count; i++) _session.SendRideState(rides[i]);
             };
             _doHealth = CompatCheck.ReportOnce;
             _doScene = () => { _avatars.OnSceneChanged(); _machines.OnSceneChanged(); };
@@ -423,6 +445,7 @@ namespace TcgMultiplayer
         public override void OnLateUpdate()
         {
             if (_doMachinesLate != null) Guard.Run("machines (late)", _doMachinesLate);
+            if (_doRidesLate != null) Guard.Run("rides (late)", _doRidesLate);
         }
 
         public override void OnSceneWasInitialized(int buildIndex, string sceneName)

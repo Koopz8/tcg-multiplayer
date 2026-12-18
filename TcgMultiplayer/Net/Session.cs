@@ -68,6 +68,8 @@ namespace TcgMultiplayer.Net
         public Action<CSteamID, byte[]> OnLooseItem;
         /// <summary>The host's sky. Only raised for packets that came from the host.</summary>
         public Action<byte[]> OnWorldClock;
+        /// <summary>A carnival ride's pieces, from whoever is driving it.</summary>
+        public Action<byte[]> OnRideState;
         /// <summary>A peer telling us which character they're playing, after the handshake.</summary>
         public Action<CSteamID, string> OnCharacter;
         public Action<CSteamID, byte[]> OnBodyProps;
@@ -430,6 +432,20 @@ namespace TcgMultiplayer.Net
                 CountSent(Op.WorldClock, bytes.Length, Peers.Count);
                 foreach (var p in Peers)
                     _net.Send(p.Id, bytes, SteamTransport.ChannelControl, true);
+            }
+        }
+
+        /// <summary>Whoever drives a ride: its pieces, a few times a second. Unreliable: the next one replaces it.</summary>
+        public void SendRideState(byte[] payload)
+        {
+            if (State != SessionState.InLobby || Peers.Count == 0 || payload == null) return;
+            using (var w = new PacketWriter(Op.RideState))
+            {
+                w.Bytes(payload);
+                var bytes = w.ToArray();
+                CountSent(Op.RideState, bytes.Length, Peers.Count);
+                foreach (var p in Peers)
+                    _net.Send(p.Id, bytes, SteamTransport.ChannelState, false);
             }
         }
 
@@ -1075,6 +1091,13 @@ namespace TcgMultiplayer.Net
                         {
                             var mask = pr.Bytes();
                             if (OnBodyProps != null) OnBodyProps(peer.Id, mask);
+                            break;
+                        }
+
+                        case Op.RideState:
+                        {
+                            var payload = pr.Bytes();
+                            if (OnRideState != null) OnRideState(payload);
                             break;
                         }
 
