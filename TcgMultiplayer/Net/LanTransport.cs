@@ -152,12 +152,16 @@ namespace TcgMultiplayer.Net
         {
             Drain();
 
-            for (int i = _inbox.Count - 1; i >= 0; i--)
+            // In arrival order. This used to walk the inbox backwards, which
+            // handed a frame's worth of packets on one channel over newest
+            // first: a burst of the host's clock arrived as 7:07, 7:06, 7:05.
+            int keep = 0;
+            for (int i = 0; i < _inbox.Count; i++)
             {
-                if (_inbox[i].Channel != channel) continue;
-                into.Add(_inbox[i]);
-                _inbox.RemoveAt(i);
+                if (_inbox[i].Channel == channel) into.Add(_inbox[i]);
+                else _inbox[keep++] = _inbox[i];
             }
+            _inbox.RemoveRange(keep, _inbox.Count - keep);
         }
 
         /// <summary>

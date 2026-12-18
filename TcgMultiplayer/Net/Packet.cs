@@ -27,6 +27,7 @@ namespace TcgMultiplayer.Net
         LooseItem = 19,    // anyone -> everyone: a ticket pile or prize on the floor near me
         Character = 20,    // anyone -> everyone: which character I'm playing as, once I know
         BodyProps = 21,    // anyone -> everyone: which parts of my body are switched on
+        WorldClock = 22,   // host -> everyone: time of day, day count, weather
     }
 
     /// <summary>

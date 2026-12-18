@@ -104,6 +104,8 @@ namespace TcgMultiplayer
         private AvatarDirector _avatars;
         private MachineDirector _machines;
         private WorldState _world;
+        private readonly WorldClock _clock = new WorldClock();
+        internal static WorldClock Clock;
         private HarmonyLib.Harmony _harmony;
         private bool _initTried;
         private float _nextInitTry;
@@ -332,7 +334,13 @@ namespace TcgMultiplayer
             _doAvatars = () => _avatars.Tick();
             _doMachines = () => _machines.Tick();
             _doMachinesLate = () => _machines.LateTick();
-            _doWorld = () => _world.Tick();
+            Clock = _clock;
+            _session.OnWorldClock += payload => { WorldClock.Stamp s; if (WorldClock.TryDecode(payload, out s)) _clock.Apply(s); };
+            _doWorld = () =>
+            {
+                _world.Tick();
+                if (_session.IsHost) _session.SendWorldClock(_clock.TickHost(Time.realtimeSinceStartup));
+            };
             _doHealth = CompatCheck.ReportOnce;
             _doScene = () => { _avatars.OnSceneChanged(); _machines.OnSceneChanged(); };
             _doNameplates = () => { if (_overlay.Visible) FreeCursor(); _avatars.DrawNameplates(); };

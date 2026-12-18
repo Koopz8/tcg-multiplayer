@@ -136,11 +136,20 @@ namespace TcgMultiplayer.Net
             for (int i = 0; i < files.Length; i++)
             {
                 string text;
-                try { text = File.ReadAllText(files[i]); }
-                catch { continue; }          // being rewritten right now; next sweep
-
                 LanMember m;
-                if (!LanMembership.TryDecode(text, out m)) continue;
+                // Caught mid-rewrite (locked, or half written): that window is
+                // still there. Treating an unreadable heartbeat as a departure
+                // dropped two windows from each other half an hour into a
+                // scripted run. Keep whoever we already had in that file.
+                bool readable;
+                try { text = File.ReadAllText(files[i]); readable = LanMembership.TryDecode(text, out m); }
+                catch { readable = false; m = default(LanMember); }
+                if (!readable)
+                {
+                    uint acct;
+                    if (TryAccountOfFile(files[i], out acct) && _live.ContainsKey(acct)) seen[acct] = _live[acct];
+                    continue;
+                }
                 if (!LanMembership.IsLive(m.Heartbeat, now))
                 {
                     // Tidy up after a window that crashed. Best effort: if this
@@ -180,6 +189,14 @@ namespace TcgMultiplayer.Net
                 if (_inLobby && LobbyChatUpdate != null)
                     LobbyChatUpdate(TheLobby.m_SteamID, IdOf(gone).m_SteamID, 2u);     // left
             }
+        }
+
+        /// <summary>member_900001.txt -> 900001.</summary>
+        private static bool TryAccountOfFile(string path, out uint account)
+        {
+            var n = Path.GetFileNameWithoutExtension(path);
+            int u = n.LastIndexOf('_');
+            return uint.TryParse(u >= 0 ? n.Substring(u + 1) : n, out account);
         }
 
         private static CSteamID IdOf(uint account)

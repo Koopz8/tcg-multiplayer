@@ -55,6 +55,8 @@ namespace TcgMultiplayer.Net
                 // running or the watcher's copy never moves.
                 Application.runInBackground = true;
                 Plugin.Log("Test console on: " + _cmdPath);
+                try { Plugin.Log("Test console input: " + FakeInput.Install(new HarmonyLib.Harmony("tcgmp.testconsole.input"))); }
+                catch (Exception e) { Plugin.Warn("Test console input not installed: " + e.Message); }
             }
             _machines = machines;
             _player = player;
@@ -117,6 +119,13 @@ namespace TcgMultiplayer.Net
                 case "log": Plugin.Log("[console] " + rest); return "ok";
                 case "shot": return Shot(a.Count > 0 ? a[0] : "shot");
                 case "scenes": return Scenes();
+                case "inventory": return Inventory();
+                case "hold": return FakeInput.Press(a[0], a.Count > 1 ? F(a[1]) : 0.5f, a.Count > 2 ? F(a[2]) : 0f);
+                case "tap": return FakeInput.Press(a[0], 0.08f, 0f);
+                case "release": return FakeInput.Release(a.Count > 0 ? a[0] : "*");
+                case "actions": return FakeInput.Actions();
+                case "seen": return FakeInput.SeenList();
+                case "inputs": return Inputs(a[0]);
                 case "find": return Find(a[0], a.Count > 1 && a[1] == "all", a.Count > 2 ? I(a[2]) : 200);
                 case "tree": return Tree(a[0], a.Count > 1 ? I(a[1]) : 3);
                 case "buttons": return Buttons(a.Count > 0 ? a[0] : null);
@@ -126,6 +135,8 @@ namespace TcgMultiplayer.Net
                 case "event": return Event(a[0], a[1], a[2]);
                 case "setstate": return SetState(a[0], a[1], a[2]);
                 case "vars": return Vars(a[0], a[1]);
+                case "sky": return Plugin.Clock != null ? Plugin.Clock.Report() : "no clock";
+                case "globals": return Globals(a.Count > 0 ? a[0] : "");
                 case "setvar": return SetVar(a[0], a[1], a[2], a[3]);
                 case "active": { var t = Need(a[0]); t.gameObject.SetActive(a[1] == "1" || a[1] == "true"); return "ok"; }
                 case "player": return PlayerInfo();
@@ -138,6 +149,7 @@ namespace TcgMultiplayer.Net
                 case "standins": return StandIns();
                 case "trace": return Trace(a[0], a[1], a.Count > 2 ? F(a[2]) : 60f);
                 case "whosends": return WhoSends(rest);
+                case "acts": return Acts(a[0], a[1], a[2]);
                 case "aligned": return Aligned(a.Count > 0 ? a[0] : "", a.Count > 1 ? int.Parse(a[1]) : 20);
                 case "testspawn": return TestSpawn(rest);
                 case "checkspawn": return CheckSpawn();
@@ -283,6 +295,61 @@ namespace TcgMultiplayer.Net
             var pl = _player != null ? _player() : null;
             sb.Append("player: ").Append(pl != null ? V(pl.position) : "none");
             return sb.ToString();
+        }
+
+        /// <summary>Which Rewired actions the FSMs under a path read, by state, so a script knows what to press.</summary>
+        private static string Inputs(string path)
+        {
+            var t = Need(path);
+            var sb = new StringBuilder();
+            foreach (var f in t.GetComponentsInChildren<PlayMakerFSM>(true))
+            {
+                Fsm fsm; try { fsm = f.Fsm; } catch { continue; }
+                if (fsm == null || fsm.States == null) continue;
+                foreach (var st in fsm.States)
+                {
+                    FsmStateAction[] acts; try { acts = st.Actions; } catch { continue; }
+                    if (acts == null) continue;
+                    foreach (var ac in acts)
+                    {
+                        if (ac == null) continue;
+                        var ty = ac.GetType();
+                        if (ty.Name.IndexOf("Rewired", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var bits = new List<string>();
+                        foreach (var fi in ty.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        {
+                            object v; try { v = fi.GetValue(ac); } catch { continue; }
+                            if (v == null) continue;
+                            string sv = null;
+                            if (v is FsmString) sv = ((FsmString)v).Value;
+                            else if (v is string) sv = (string)v;
+                            else if (v is FsmEvent) sv = "->" + ((FsmEvent)v).Name;
+                            else if (v is FsmInt && fi.Name.IndexOf("action", StringComparison.OrdinalIgnoreCase) >= 0) sv = "#" + ((FsmInt)v).Value;
+                            if (!string.IsNullOrEmpty(sv)) bits.Add(fi.Name + "=" + sv);
+                        }
+                        sb.Append(PathOf(f.transform)).Append(" [").Append(f.FsmName).Append("] \"").Append(st.Name).Append("\" ")
+                          .Append(ty.Name).Append(" ").Append(string.Join(" ", bits.ToArray())).AppendLine();
+                    }
+                }
+            }
+            return sb.Length == 0 ? "no Rewired reads under " + path : sb.ToString();
+        }
+
+        /// <summary>Every object in the scene, active or not, that carries a machine controller FSM.</summary>
+        private static string Inventory()
+        {
+            var sb = new StringBuilder();
+            int n = 0;
+            foreach (var g in Roots())
+                foreach (var f in g.GetComponentsInChildren<PlayMakerFSM>(true))
+                {
+                    if (f == null || f.FsmName != MachineRegistry.ControllerFsmName) continue;
+                    n++;
+                    string st; try { st = f.ActiveStateName; } catch { st = "?"; }
+                    sb.Append(f.gameObject.activeInHierarchy ? "" : "[off] ").Append(PathOf(f.transform)).Append("  @").Append(st)
+                      .Append("  ").Append(V(f.transform.position)).AppendLine();
+                }
+            return n + " controllers" + Environment.NewLine + sb;
         }
 
         private static string Find(string sub, bool includeInactive, int cap)
@@ -464,6 +531,23 @@ namespace TcgMultiplayer.Net
                     sb.Append("  ").Append(v.VariableType).Append(" ").Append(v.Name).Append(" = ").Append(Safe(() => v.ToString())).AppendLine();
             }
             return sb.ToString();
+        }
+
+        /// <summary>PlayMaker globals whose name contains any of the |-separated parts ("" lists all).</summary>
+        private static string Globals(string sub)
+        {
+            var parts = sub.Split('|');
+            var sb = new StringBuilder();
+            int n = 0;
+            foreach (var v in FsmVariables.GlobalVariables.GetAllNamedVariables())
+            {
+                bool hit = sub.Length == 0;
+                foreach (var p in parts) if (p.Length > 0 && v.Name.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) hit = true;
+                if (!hit) continue;
+                n++;
+                sb.Append(v.VariableType).Append(" ").Append(v.Name).Append(" = ").Append(Safe(() => v.ToString())).AppendLine();
+            }
+            return n + " globals" + Environment.NewLine + sb;
         }
 
         private static string SetVar(string path, string fsm, string name, string value)
@@ -669,6 +753,50 @@ namespace TcgMultiplayer.Net
         }
 
         /// <summary>Every FSM state, anywhere loaded, with an action that names this event.</summary>
+        /// <summary>Every field of every action in one state, with variable names and values.</summary>
+        private static string Acts(string path, string fsmName, string stateName)
+        {
+            var t = Need(path);
+            var sb = new StringBuilder();
+            foreach (var fsm in t.GetComponents<PlayMakerFSM>())
+            {
+                if (fsmName != "*" && fsm.FsmName != fsmName) continue;
+                foreach (var st in fsm.FsmStates)
+                {
+                    if (st.Name != stateName) continue;
+                    st.LoadActions();
+                    int i = 0;
+                    foreach (var act in st.Actions)
+                    {
+                        sb.Append(i++).Append(" ").Append(act.GetType().Name).Append(act.Enabled ? "" : " (disabled)").AppendLine();
+                        foreach (var f in act.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        {
+                            object v; try { v = f.GetValue(act); } catch { continue; }
+                            string txt;
+                            var nv = v as HutongGames.PlayMaker.NamedVariable;
+                            if (nv != null) txt = (string.IsNullOrEmpty(nv.Name) ? "" : "{" + nv.Name + "} ") + SafeStr(nv.RawValue);
+                            else if (v is HutongGames.PlayMaker.FsmEvent) txt = "event " + ((HutongGames.PlayMaker.FsmEvent)v).Name;
+                            else if (v is HutongGames.PlayMaker.FsmOwnerDefault) { var od = (HutongGames.PlayMaker.FsmOwnerDefault)v; txt = od.OwnerOption + " " + (od.GameObject != null ? SafeStr(od.GameObject.Value) : ""); }
+                            else txt = SafeStr(v);
+                            sb.Append("    ").Append(f.Name).Append(" = ").Append(txt).AppendLine();
+                        }
+                    }
+                }
+            }
+            return sb.Length == 0 ? "no such state" : sb.ToString();
+        }
+
+        private static string SafeStr(object v)
+        {
+            if (v == null) return "null";
+            var o = v as UnityEngine.Object;
+            if (o != null) return o.name + " (" + o.GetType().Name + ")";
+            var arr = v as Array;
+            if (arr != null) { var l = new List<string>(); foreach (var x in arr) l.Add(SafeStr(x)); return "[" + string.Join(", ", l.ToArray()) + "]"; }
+            var str = v.ToString();
+            return str.Length > 120 ? str.Substring(0, 120) : str;
+        }
+
         private static string WhoSends(string evt)
         {
             var sb = new StringBuilder();
@@ -686,12 +814,28 @@ namespace TcgMultiplayer.Net
                     foreach (var act in acts)
                     {
                         if (act == null) continue;
+                        // "type:Enviro" lists every action whose type name has Enviro in it.
+                        if (evt.StartsWith("type:", StringComparison.Ordinal))
+                        {
+                            if (act.GetType().Name.IndexOf(evt.Substring(5), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                            var bits = new List<string>();
+                            foreach (var f in act.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                            {
+                                object v; try { v = f.GetValue(act); } catch { continue; }
+                                var nv = v as HutongGames.PlayMaker.NamedVariable;
+                                if (nv != null && !string.IsNullOrEmpty(nv.Name)) bits.Add(f.Name + "=" + nv.Name);
+                            }
+                            if (n++ < 60) sb.Append(PathOf(fsm.transform)).Append(" [").Append(fsm.FsmName).Append("] \"").Append(st.Name).Append("\" ")
+                                             .Append(act.GetType().Name).Append(" ").Append(string.Join(" ", bits.ToArray())).Append(fsm.isActiveAndEnabled ? "" : " (off)").AppendLine();
+                            continue;
+                        }
                         foreach (var f in act.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
                         {
                             object v; try { v = f.GetValue(act); } catch { continue; }
                             string name = v is HutongGames.PlayMaker.FsmEvent ? ((HutongGames.PlayMaker.FsmEvent)v).Name
                                         : v is HutongGames.PlayMaker.FsmString ? ((HutongGames.PlayMaker.FsmString)v).Value : v as string;
-                            if (name != evt) continue;
+                            var named = v as HutongGames.PlayMaker.NamedVariable;
+                            if (name != evt && !(named != null && named.Name == evt)) continue;
                             if (n++ < 60) sb.Append(PathOf(fsm.transform)).Append(" [").Append(fsm.FsmName).Append("] \"").Append(st.Name).Append("\" ")
                                              .Append(act.GetType().Name).Append(".").Append(f.Name).Append(fsm.isActiveAndEnabled ? "" : " (off)").AppendLine();
                         }

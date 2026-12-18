@@ -66,6 +66,8 @@ namespace TcgMultiplayer.Net
         public Action<CSteamID, uint, byte[]> OnMachineScreen;
         /// <summary>A loose item (tickets, a prize) appearing, moving or vanishing near a peer.</summary>
         public Action<CSteamID, byte[]> OnLooseItem;
+        /// <summary>The host's sky. Only raised for packets that came from the host.</summary>
+        public Action<byte[]> OnWorldClock;
         /// <summary>A peer telling us which character they're playing, after the handshake.</summary>
         public Action<CSteamID, string> OnCharacter;
         public Action<CSteamID, byte[]> OnBodyProps;
@@ -412,6 +414,20 @@ namespace TcgMultiplayer.Net
                 w.Bytes(mask);
                 var bytes = w.ToArray();
                 CountSent(Op.BodyProps, bytes.Length, Peers.Count);
+                foreach (var p in Peers)
+                    _net.Send(p.Id, bytes, SteamTransport.ChannelControl, true);
+            }
+        }
+
+        /// <summary>Host only: the island's time of day and weather, to everyone.</summary>
+        public void SendWorldClock(byte[] payload)
+        {
+            if (!IsHost || State != SessionState.InLobby || Peers.Count == 0 || payload == null) return;
+            using (var w = new PacketWriter(Op.WorldClock))
+            {
+                w.Bytes(payload);
+                var bytes = w.ToArray();
+                CountSent(Op.WorldClock, bytes.Length, Peers.Count);
                 foreach (var p in Peers)
                     _net.Send(p.Id, bytes, SteamTransport.ChannelControl, true);
             }
@@ -1059,6 +1075,13 @@ namespace TcgMultiplayer.Net
                         {
                             var mask = pr.Bytes();
                             if (OnBodyProps != null) OnBodyProps(peer.Id, mask);
+                            break;
+                        }
+
+                        case Op.WorldClock:
+                        {
+                            var payload = pr.Bytes();
+                            if (!IsHost && peer.Id == _hostId && OnWorldClock != null) OnWorldClock(payload);
                             break;
                         }
 
