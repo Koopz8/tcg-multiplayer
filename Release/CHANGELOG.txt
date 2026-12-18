@@ -58,6 +58,10 @@ Next (beta, not released yet)
   the bus you were both waiting on showed up at different times.
 * Unlocking the mall, the UFO, Larry's and the rest now opens it up on
   everyone's screen right away, whoever pays for it.
+* Your buddy can ride the bus now. Before, the bus would stutter around
+  on the host's screen the whole time they were on it.
+* The robot crowds walking around the carnival, Jerry's and the OEB are in
+  the same spots for everyone.
 
 - Kooper
 

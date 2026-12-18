@@ -165,6 +165,10 @@ namespace TcgMultiplayer.Game
             new[] { "HOTROD_YELLOW_AI_Traffic01", "TRAFFIC", "top" },
             new[] { "HOTROD_BLUE_AI_Buspath", "TRAFFIC", "top" },
             new[] { "LAMBO_AI_Traffic01", "TRAFFIC", "top" },
+            // The robot crowds that wander outside Jerry's, the OEB and the carnival.
+            new[] { "JERRYS_OUTSIDE/ROBO_ALL CROWD_JERRYS", "CROWD", "" },
+            new[] { CarnivalPath + "/ROBO_ALL CROWD", "CROWD", "" },
+            new[] { "OUTSIDE Starts OFF/OEB_OUTSIDE/ROBO_ALL CROWD_OEB", "CROWD", "" },
         };
 
         private void Scan(float now)
