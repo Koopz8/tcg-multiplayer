@@ -244,6 +244,23 @@ namespace TcgMultiplayer.Game
             if (deep) for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i), group, bodies, true);
         }
 
+        /// <summary>
+        /// Is this inside something we stream ourselves? The bus carries a
+        /// card reader, and whoever uses it streams "their vehicle" as if they
+        /// were driving: the host was being handed back its own bus a moment
+        /// late, every packet, while its spline kept pushing it on.
+        /// </summary>
+        public bool InsideWhatWeDrive(Transform t)
+        {
+            if (IDrive == null) return false;
+            for (var p = t; p != null; p = p.parent)
+            {
+                Part part;
+                if (_byTransform.TryGetValue(p, out part) && part.Body != null && IDrive(part.Group)) return true;
+            }
+            return false;
+        }
+
         /// <summary>Everyone: packets for the rides we drive (empty when it isn't time).</summary>
         public List<byte[]> Tick(float now)
         {

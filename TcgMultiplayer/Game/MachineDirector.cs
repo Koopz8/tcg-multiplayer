@@ -479,6 +479,7 @@ namespace TcgMultiplayer.Game
         /// could claim it, stream it or ride along in it.
         /// </summary>
         public float RebuildAt;
+        public Func<Transform, bool> StreamedHere;
 
         public void RebuildNow()
         {
@@ -1582,6 +1583,8 @@ namespace TcgMultiplayer.Game
             // If we own it we are the one driving, and someone else's idea of
             // where it is does not get to overrule the wheel in our hands.
             if (m.OwnedByMe) return;
+            // Nor when it rides on something we stream ourselves (the bus).
+            if (StreamedHere != null && m.Root != null && StreamedHere(m.Root)) return;
             if (m.Owner != 0 && m.Owner != from.m_SteamID) return;
 
             // Being sent one of these IS the evidence that this thing travels.

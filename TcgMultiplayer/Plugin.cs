@@ -379,6 +379,7 @@ namespace TcgMultiplayer
             Clock = _clock;
             Rides = _rides;
             Bots = _bots;
+            _machines.StreamedHere = t => _rides.InsideWhatWeDrive(t);
             _bots.RemoteBodies = () => _avatars.RemoteBodies();
             _bots.LocalPlayer = () => _avatars.Rig != null && _avatars.Rig.Valid ? _avatars.Rig.Root : null;
             _bots.NameOfBody = t => _avatars.LabelOf(t);
