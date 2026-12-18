@@ -60,6 +60,7 @@ namespace TcgMultiplayer.Net
             _player = player;
 
             TickWatches();
+            TickTraces();
 
             if (Time.realtimeSinceStartup >= _nextPoll)
             {
@@ -135,6 +136,9 @@ namespace TcgMultiplayer.Net
                 case "watch": return Watch(a[0], a.Count > 1 ? F(a[1]) : 30f, a.Count > 2 ? F(a[2]) : 0.5f);
                 case "snap": return Snap(a[0]);
                 case "standins": return StandIns();
+                case "trace": return Trace(a[0], a[1], a.Count > 2 ? F(a[2]) : 60f);
+                case "whosends": return WhoSends(rest);
+                case "aligned": return Aligned(a.Count > 0 ? a[0] : "", a.Count > 1 ? int.Parse(a[1]) : 20);
                 case "testspawn": return TestSpawn(rest);
                 case "checkspawn": return CheckSpawn();
                 case "quit": Application.Quit(); return "quitting";
@@ -627,6 +631,113 @@ namespace TcgMultiplayer.Net
                 }
             }
             return sb.ToString();
+        }
+
+        /// <summary>The watcher's slot table for a machine: which body each owner slot drives, where it's told to be and where it is.</summary>
+        private static string Aligned(string sub, int max)
+        {
+            if (Director == null) return "no director";
+            const BindingFlags F = BindingFlags.NonPublic | BindingFlags.Instance;
+            const BindingFlags P = BindingFlags.Public | BindingFlags.Instance;
+            var watched = typeof(PhysicsReplicator).GetField("_watched", F).GetValue(Director.Physics) as System.Collections.IDictionary;
+            var sb = new StringBuilder();
+            foreach (System.Collections.DictionaryEntry e in watched)
+            {
+                var w = e.Value;
+                string label = w.GetType().GetField("Label", P | F) != null ? (string)w.GetType().GetField("Label", P | F).GetValue(w) : "?";
+                if (sub.Length > 0 && (label == null || label.IndexOf(sub, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                var al = (System.Collections.IList)w.GetType().GetField("Aligned").GetValue(w);
+                var tg = (System.Collections.IList)w.GetType().GetField("Targets").GetValue(w);
+                sb.Append(label).Append(": ").Append(al.Count).Append(" slots, ").Append(tg.Count).AppendLine(" targets");
+                int far = 0;
+                for (int i = 0; i < al.Count; i++)
+                {
+                    var rb = al[i] as Rigidbody;
+                    object t = i < tg.Count ? tg[i] : null;
+                    Vector3 tp = t != null ? (Vector3)t.GetType().GetField("Pos").GetValue(t) : Vector3.zero;
+                    float at = t != null ? (float)t.GetType().GetField("At").GetValue(t) : -1f;
+                    float d = rb != null ? Vector3.Distance(rb.transform.position, tp) : -1f;
+                    if (d > 0.02f) far++;
+                    if (i < max || d > 0.02f && far <= max)
+                        sb.Append("  ").Append(i).Append(" ").Append(rb == null ? "null" : rb.name + (rb.gameObject.activeInHierarchy ? "" : " OFF"))
+                          .Append(" target=").Append(V(tp)).Append(" at=").Append(at.ToString("F1"))
+                          .Append(" is=").Append(rb == null ? "-" : V(rb.transform.position)).Append(" d=").Append(d.ToString("F3")).AppendLine();
+                }
+                sb.Append("  ").Append(far).AppendLine(" more than 2 cm from their target");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Every FSM state, anywhere loaded, with an action that names this event.</summary>
+        private static string WhoSends(string evt)
+        {
+            var sb = new StringBuilder();
+            int n = 0;
+            foreach (var fsm in Resources.FindObjectsOfTypeAll<PlayMakerFSM>())
+            {
+                if (fsm == null || fsm.gameObject.scene.name == null) continue;
+                HutongGames.PlayMaker.FsmState[] states;
+                try { states = fsm.FsmStates; } catch { continue; }
+                foreach (var st in states)
+                {
+                    HutongGames.PlayMaker.FsmStateAction[] acts;
+                    try { st.LoadActions(); acts = st.Actions; } catch { continue; }
+                    if (acts == null) continue;
+                    foreach (var act in acts)
+                    {
+                        if (act == null) continue;
+                        foreach (var f in act.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        {
+                            object v; try { v = f.GetValue(act); } catch { continue; }
+                            string name = v is HutongGames.PlayMaker.FsmEvent ? ((HutongGames.PlayMaker.FsmEvent)v).Name
+                                        : v is HutongGames.PlayMaker.FsmString ? ((HutongGames.PlayMaker.FsmString)v).Value : v as string;
+                            if (name != evt) continue;
+                            if (n++ < 60) sb.Append(PathOf(fsm.transform)).Append(" [").Append(fsm.FsmName).Append("] \"").Append(st.Name).Append("\" ")
+                                             .Append(act.GetType().Name).Append(".").Append(f.Name).Append(fsm.isActiveAndEnabled ? "" : " (off)").AppendLine();
+                        }
+                    }
+                }
+            }
+            return n + " found" + Environment.NewLine + sb;
+        }
+
+        private sealed class TraceJob { public PlayMakerFSM Fsm; public string Name; public string Last; public float Until; }
+        private static readonly List<TraceJob> _traces = new List<TraceJob>();
+        private static string TracePath { get { return Path.Combine(LocalTest.Folder, "trace_window" + (LocalTest.Slot + 1) + ".txt"); } }
+
+        /// <summary>Logs every state change of one FSM (and the event that caused it) to trace_windowN.txt, every frame, in the background.</summary>
+        private static string Trace(string path, string fsmName, float secs)
+        {
+            var t = Need(path);
+            int n = 0;
+            foreach (var f in t.GetComponents<PlayMakerFSM>())
+            {
+                if (fsmName != "*" && f.FsmName != fsmName) continue;
+                _traces.Add(new TraceJob { Fsm = f, Name = PathOf(t) + " [" + f.FsmName + "]", Last = f.ActiveStateName, Until = Time.realtimeSinceStartup + secs });
+                n++;
+            }
+            return "tracing " + n + " into " + TracePath;
+        }
+
+        private static void TickTraces()
+        {
+            if (_traces.Count == 0) return;
+            StringBuilder sb = null;
+            for (int i = _traces.Count - 1; i >= 0; i--)
+            {
+                var j = _traces[i];
+                if (j.Fsm == null || Time.realtimeSinceStartup > j.Until) { _traces.RemoveAt(i); continue; }
+                string st;
+                try { st = j.Fsm.ActiveStateName; } catch { continue; }
+                if (st == j.Last) continue;
+                string evt = "?";
+                try { var lt = j.Fsm.Fsm.LastTransition; if (lt != null) evt = lt.EventName; } catch { }
+                if (sb == null) sb = new StringBuilder();
+                sb.Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append(" ").Append(j.Name).Append(": ").Append(j.Last).Append(" -> ").Append(st)
+                  .Append(" (on ").Append(evt).Append(j.Fsm.enabled ? "" : ", fsm off").Append(")").AppendLine();
+                j.Last = st;
+            }
+            if (sb != null) try { File.AppendAllText(TracePath, sb.ToString()); } catch { }
         }
 
         private static GameObject _test;
