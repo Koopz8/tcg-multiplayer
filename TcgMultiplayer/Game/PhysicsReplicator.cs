@@ -139,6 +139,7 @@ namespace TcgMultiplayer.Game
             /// <summary>Local body per manifest slot, null where we have no counterpart.</summary>
             public readonly List<Rigidbody> Aligned = new List<Rigidbody>(128);
             public readonly List<Target> Targets = new List<Target>(128);
+            public int TweensPaused; public bool TweensSaid;
             public readonly List<Vector3> LastPos = new List<Vector3>(128);
             /// <summary>Every object whose active flag we changed, with what it was. Restored on release.</summary>
             public readonly Dictionary<GameObject, bool> Originals = new Dictionary<GameObject, bool>();
@@ -1333,10 +1334,14 @@ namespace TcgMultiplayer.Game
             if (_watched.Count == 0) return;
             float now = Time.time;
 
+            bool pauseTweens = now >= _nextTweenPauseAt;
+            if (pauseTweens) _nextTweenPauseAt = now + 0.5f;
+
             foreach (var kv in _watched)
             {
                 var w = kv.Value;
                 EnsureOrder(w);
+                if (pauseTweens) PauseTweens(w);
                 for (int oi = 0; oi < w.Order.Count; oi++)
                 {
                     int i = w.Order[oi];
@@ -1755,10 +1760,37 @@ namespace TcgMultiplayer.Game
         public int UnknownKeys;
         public int StandInsBuilt, StandInMisses;
 
+        private float _nextTweenPauseAt;
+
+        /// <summary>
+        /// Any tween still running on a body we place undoes the placement every
+        /// frame. A looping one restarts itself from its FSM, so this runs every
+        /// half second rather than once.
+        /// </summary>
+        private void PauseTweens(Watched w)
+        {
+            int n = 0;
+            for (int i = 0; i < w.Aligned.Count; i++)
+            {
+                var rb = w.Aligned[i];
+                if (rb == null) continue;
+                n += Tweens.Pause(rb) + Tweens.Pause(rb.transform);
+            }
+            if (n > 0)
+            {
+                w.TweensPaused += n;
+                if (!w.TweensSaid) { w.TweensSaid = true; Plugin.Log("Paused " + n + " of " + (w.Label ?? "?") + "'s own tweens while we place its parts (a spinning table, a swinging arm)."); }
+            }
+        }
+
         public void ReleaseMachine(uint machineId)
         {
             Watched w;
             if (!_watched.TryGetValue(machineId, out w)) return;
+
+            if (w.TweensPaused > 0)
+                for (int i = 0; i < w.Aligned.Count; i++)
+                    if (w.Aligned[i] != null) { Tweens.Play(w.Aligned[i]); Tweens.Play(w.Aligned[i].transform); }
 
             // Everything we switched on or off goes back exactly as it was.
             foreach (var kv in w.Originals)

@@ -824,6 +824,7 @@ namespace TcgMultiplayer.Net
                                 object v; try { v = f.GetValue(act); } catch { continue; }
                                 var nv = v as HutongGames.PlayMaker.NamedVariable;
                                 if (nv != null && !string.IsNullOrEmpty(nv.Name)) bits.Add(f.Name + "=" + nv.Name);
+                                else if (nv != null && nv.RawValue is UnityEngine.Object && (UnityEngine.Object)nv.RawValue != null) bits.Add(f.Name + "=" + ((UnityEngine.Object)nv.RawValue).name);
                             }
                             if (n++ < 60) sb.Append(PathOf(fsm.transform)).Append(" [").Append(fsm.FsmName).Append("] \"").Append(st.Name).Append("\" ")
                                              .Append(act.GetType().Name).Append(" ").Append(string.Join(" ", bits.ToArray())).Append(fsm.isActiveAndEnabled ? "" : " (off)").AppendLine();

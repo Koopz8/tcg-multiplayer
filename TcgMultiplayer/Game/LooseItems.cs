@@ -233,6 +233,10 @@ namespace TcgMultiplayer.Game
                 // hand-placed litter never changes and is already there for
                 // everyone.
                 if (!rb.name.EndsWith("(Clone)", StringComparison.Ordinal)) continue;
+                // Rubber band shots (BAND_AMMO*) are fired and land on every
+                // window by its own game; sending them drew a second, ghost
+                // band beside each real one every few seconds.
+                if (rb.name.IndexOf("AMMO", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                 var root = t.root;
                 if (root != null && root.name.StartsWith("TCGMP_", StringComparison.Ordinal)) continue;
                 if (root != null && root.name.StartsWith("PLAYER", StringComparison.Ordinal)) continue;
