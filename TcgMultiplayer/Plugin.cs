@@ -228,6 +228,7 @@ namespace TcgMultiplayer
                 + "Press it again to get out. F11 also gets you out of anything.");
 
             _machines = new MachineDirector(_session);
+            TestConsole.Director = _machines;
             _machines.Wallet.Configure(pWalletPrefixes.Value);
             _machines.RigSource = () => _avatars.Rig;
             // Things people carry hang off the hand of their body, so the item
@@ -316,13 +317,18 @@ namespace TcgMultiplayer
         private Action _doInput, _doNet, _doAvatars, _doMachines, _doWorld,
                        _doHealth, _doScene, _doNameplates, _doOverlay;
 
+        private Func<System.Collections.Generic.IEnumerable<Machine>> _conMachines;
+        private Func<Transform> _conPlayer;
+
         private void BuildTickDelegates()
         {
+            _conMachines = () => _machines.Machines;
+            _conPlayer = () => _avatars.Rig.Root;
             _doInput = TickInput;
             // The local lobby's presence files are read and written here, on the
             // same beat as the session, so a window that closed is noticed by
             // the same pass that would have noticed a Steam member leaving.
-            _doNet = () => { LocalTest.Tick(); _session.Tick(); LocalTest.AutoConnect(_session, _avatars.RigReady); };
+            _doNet = () => { LocalTest.Tick(); _session.Tick(); LocalTest.AutoConnect(_session, _avatars.RigReady); TestConsole.Tick(_conMachines, _conPlayer); };
             _doAvatars = () => _avatars.Tick();
             _doMachines = () => _machines.Tick();
             _doMachinesLate = () => _machines.LateTick();

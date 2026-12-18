@@ -155,7 +155,7 @@ Head "Launching $Windows windows"
 $started = Get-Date
 $procs = @()
 for ($i = 1; $i -le $Windows; $i++) {
-    $procs += Start-Process -FilePath $Exe -WorkingDirectory $GameDir -ArgumentList "--tcgmp-lan","--tcgmp-auto" -PassThru
+    $procs += Start-Process -FilePath $Exe -WorkingDirectory $GameDir -ArgumentList "--tcgmp-lan","--tcgmp-auto","--tcgmp-console" -PassThru
     Say "window $i (pid $($procs[-1].Id))"
     if ($i -lt $Windows) {
         # Window 1 has to bind the host port first.

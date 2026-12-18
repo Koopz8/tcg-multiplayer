@@ -1,0 +1,776 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using HutongGames.PlayMaker;
+using TcgMultiplayer.Game;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace TcgMultiplayer.Net
+{
+    /// <summary>
+    /// A file-driven console for local test mode, so a test can be run without
+    /// anyone at the keyboard.
+    ///
+    /// Only with --tcgmp-lan AND --tcgmp-console on the command line. Each
+    /// window polls TcgMultiplayer_LocalTest\cmd_windowN.txt; every line in it
+    /// is one command, the file is deleted once read, and what each command
+    /// says goes to out_windowN.txt. Commands can click the game's UI buttons,
+    /// send PlayMaker events, move the player, take screenshots, and write a
+    /// timed record of what a machine's bodies and spawned parts are doing, so
+    /// the owner's side and the watcher's side can be compared line by line.
+    ///
+    /// Nothing here runs in a normal game: no flag, no console.
+    /// </summary>
+    internal static class TestConsole
+    {
+        public const string Flag = "--tcgmp-console";
+
+        private static int _on = -1;
+        private static float _nextPoll;
+        private static string _cmdPath, _outPath;
+        private static Func<IEnumerable<Machine>> _machines;
+        private static Func<Transform> _player;
+        private static float _waitUntil = -1f;
+        private static readonly Queue<string> _queue = new Queue<string>();
+
+        public static bool Active { get { return _on == 1; } }
+        internal static MachineDirector Director;
+
+        public static void Tick(Func<IEnumerable<Machine>> machines, Func<Transform> player)
+        {
+            if (_on == 0) return;
+            if (_on < 0)
+            {
+                if (!LocalTest.Active || LocalTest.Slot < 0) return;
+                _on = HasArg(Flag) ? 1 : 0;
+                if (_on == 0) return;
+                _cmdPath = Path.Combine(LocalTest.Folder, "cmd_window" + (LocalTest.Slot + 1) + ".txt");
+                _outPath = Path.Combine(LocalTest.Folder, "out_window" + (LocalTest.Slot + 1) + ".txt");
+                try { File.WriteAllText(_outPath, "console up " + DateTime.Now.ToString("o") + Environment.NewLine); } catch { }
+                // Two windows side by side: the one without focus has to keep
+                // running or the watcher's copy never moves.
+                Application.runInBackground = true;
+                Plugin.Log("Test console on: " + _cmdPath);
+            }
+            _machines = machines;
+            _player = player;
+
+            TickWatches();
+
+            if (Time.realtimeSinceStartup >= _nextPoll)
+            {
+                _nextPoll = Time.realtimeSinceStartup + 0.5f;
+                try
+                {
+                    if (File.Exists(_cmdPath))
+                    {
+                        var lines = File.ReadAllLines(_cmdPath);
+                        File.Delete(_cmdPath);
+                        foreach (var l in lines) if (l.Trim().Length > 0) _queue.Enqueue(l.Trim());
+                    }
+                }
+                catch { }
+            }
+
+            while (_queue.Count > 0)
+            {
+                if (_waitUntil > 0f && Time.realtimeSinceStartup < _waitUntil) return;
+                _waitUntil = -1f;
+                var line = _queue.Dequeue();
+                string result;
+                try { result = Run(line); }
+                catch (Exception ex) { result = "ERROR " + ex.GetType().Name + ": " + ex.Message; }
+                Out("> " + line + Environment.NewLine + result);
+            }
+        }
+
+        private static bool HasArg(string flag)
+        {
+            foreach (var a in Environment.GetCommandLineArgs())
+                if (string.Equals(a, flag, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private static void Out(string s)
+        {
+            try { File.AppendAllText(_outPath, DateTime.Now.ToString("HH:mm:ss.fff") + " " + s + Environment.NewLine); } catch { }
+        }
+
+        // ------------------------------------------------------------ commands
+
+        private static string Run(string line)
+        {
+            var sp = line.IndexOf(' ');
+            var cmd = (sp < 0 ? line : line.Substring(0, sp)).ToLowerInvariant();
+            var rest = sp < 0 ? "" : line.Substring(sp + 1).Trim();
+            var a = SplitArgs(rest);
+            switch (cmd)
+            {
+                case "wait":
+                    _waitUntil = Time.realtimeSinceStartup + F(a[0]);
+                    return "waiting " + a[0] + "s";
+                case "log": Plugin.Log("[console] " + rest); return "ok";
+                case "shot": return Shot(a.Count > 0 ? a[0] : "shot");
+                case "scenes": return Scenes();
+                case "find": return Find(a[0], a.Count > 1 && a[1] == "all", a.Count > 2 ? I(a[2]) : 200);
+                case "tree": return Tree(a[0], a.Count > 1 ? I(a[1]) : 3);
+                case "buttons": return Buttons(a.Count > 0 ? a[0] : null);
+                case "click": return Click(rest);
+                case "press": return Press(rest);
+                case "fsms": return Fsms(a[0], a.Count > 1 && a[1] == "full");
+                case "event": return Event(a[0], a[1], a[2]);
+                case "setstate": return SetState(a[0], a[1], a[2]);
+                case "vars": return Vars(a[0], a[1]);
+                case "setvar": return SetVar(a[0], a[1], a[2], a[3]);
+                case "active": { var t = Need(a[0]); t.gameObject.SetActive(a[1] == "1" || a[1] == "true"); return "ok"; }
+                case "player": return PlayerInfo();
+                case "tp": return Teleport(new Vector3(F(a[0]), F(a[1]), F(a[2])), a.Count > 3 ? F(a[3]) : float.NaN);
+                case "tpto": return TeleportTo(a[0], a.Count > 1 ? F(a[1]) : 1.5f);
+                case "look": return Look(a[0]);
+                case "machines": return Machines(a.Count > 0 ? a[0] : null);
+                case "watch": return Watch(a[0], a.Count > 1 ? F(a[1]) : 30f, a.Count > 2 ? F(a[2]) : 0.5f);
+                case "snap": return Snap(a[0]);
+                case "standins": return StandIns();
+                case "testspawn": return TestSpawn(rest);
+                case "checkspawn": return CheckSpawn();
+                case "quit": Application.Quit(); return "quitting";
+                default: return "unknown command";
+            }
+        }
+
+        private static List<string> SplitArgs(string s)
+        {
+            // "quoted words" stay together; paths have spaces in them.
+            var r = new List<string>();
+            var sb = new StringBuilder();
+            bool q = false;
+            foreach (var ch in s)
+            {
+                if (ch == '"') { q = !q; continue; }
+                if (ch == ' ' && !q) { if (sb.Length > 0) { r.Add(sb.ToString()); sb.Length = 0; } continue; }
+                sb.Append(ch);
+            }
+            if (sb.Length > 0) r.Add(sb.ToString());
+            return r;
+        }
+
+        private static float F(string s) { return float.Parse(s, CultureInfo.InvariantCulture); }
+        private static int I(string s) { return int.Parse(s, CultureInfo.InvariantCulture); }
+        private static string V(Vector3 v) { return string.Format(CultureInfo.InvariantCulture, "({0:0.###},{1:0.###},{2:0.###})", v.x, v.y, v.z); }
+
+        // ------------------------------------------------------------ paths
+
+        private static IEnumerable<GameObject> Roots()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var sc = SceneManager.GetSceneAt(i);
+                if (!sc.isLoaded) continue;
+                foreach (var g in sc.GetRootGameObjects()) yield return g;
+            }
+            // DontDestroyOnLoad lives in a scene SceneManager doesn't list.
+            foreach (var t in Resources.FindObjectsOfTypeAll<Transform>())
+            {
+                if (t == null || t.parent != null || t.hideFlags != HideFlags.None) continue;
+                var sc = t.gameObject.scene;
+                if (sc.IsValid() && sc.name == "DontDestroyOnLoad") yield return t.gameObject;
+            }
+        }
+
+        public static string PathOf(Transform t)
+        {
+            var parts = new List<string>();
+            while (t != null)
+            {
+                string n = t.name;
+                var p = t.parent;
+                if (p != null)
+                {
+                    int idx = 0;
+                    for (int i = 0; i < p.childCount; i++)
+                    {
+                        var c = p.GetChild(i);
+                        if (c == t) break;
+                        if (c.name == n) idx++;
+                    }
+                    if (idx > 0) n += "#" + idx;
+                }
+                parts.Add(n);
+                t = p;
+            }
+            parts.Reverse();
+            return string.Join("/", parts.ToArray());
+        }
+
+        /// <summary>"A/B#1/C": names from a scene root down, #n for the nth of a name.</summary>
+        private static Transform Resolve(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            var segs = path.Split('/');
+            Transform cur = null;
+            for (int s = 0; s < segs.Length; s++)
+            {
+                string name = segs[s];
+                int want = 0;
+                int h = name.LastIndexOf('#');
+                if (h > 0 && int.TryParse(name.Substring(h + 1), out want)) name = name.Substring(0, h);
+                else want = 0;
+                Transform found = null;
+                int seen = 0;
+                if (cur == null)
+                {
+                    foreach (var g in Roots())
+                        if (g.name == name) { if (seen == want) { found = g.transform; break; } seen++; }
+                }
+                else
+                {
+                    for (int i = 0; i < cur.childCount; i++)
+                    {
+                        var c = cur.GetChild(i);
+                        if (c.name == name) { if (seen == want) { found = c; break; } seen++; }
+                    }
+                }
+                if (found == null) return null;
+                cur = found;
+            }
+            return cur;
+        }
+
+        private static Transform Need(string path)
+        {
+            var t = Resolve(path);
+            if (t == null) throw new Exception("no object at " + path);
+            return t;
+        }
+
+        private static string Comps(GameObject g)
+        {
+            var sb = new StringBuilder();
+            foreach (var c in g.GetComponents<Component>())
+            {
+                if (c == null || c is Transform) continue;
+                var n = c.GetType().Name;
+                if (c is PlayMakerFSM) n = "FSM:" + ((PlayMakerFSM)c).FsmName + "@" + Safe(() => ((PlayMakerFSM)c).ActiveStateName);
+                sb.Append(sb.Length > 0 ? "," : "").Append(n);
+            }
+            return sb.ToString();
+        }
+
+        private static string Safe(Func<string> f) { try { return f() ?? ""; } catch { return "?"; } }
+
+        // ------------------------------------------------------------ looking
+
+        private static string Scenes()
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var sc = SceneManager.GetSceneAt(i);
+                sb.Append("scene ").Append(sc.name).Append(sc.isLoaded ? "" : " (not loaded)").AppendLine();
+                if (!sc.isLoaded) continue;
+                foreach (var g in sc.GetRootGameObjects())
+                    sb.Append("  ").Append(g.activeSelf ? "" : "[off] ").Append(g.name).Append("  children=").Append(g.transform.childCount).AppendLine();
+            }
+            var pl = _player != null ? _player() : null;
+            sb.Append("player: ").Append(pl != null ? V(pl.position) : "none");
+            return sb.ToString();
+        }
+
+        private static string Find(string sub, bool includeInactive, int cap)
+        {
+            var sb = new StringBuilder();
+            int n = 0;
+            foreach (var g in Roots()) FindIn(g.transform, sub, includeInactive, sb, ref n, cap);
+            return n + " found" + Environment.NewLine + sb;
+        }
+
+        private static void FindIn(Transform t, string sub, bool inactive, StringBuilder sb, ref int n, int cap)
+        {
+            if (n >= cap) return;
+            if (!inactive && !t.gameObject.activeInHierarchy) return;
+            if (t.name.IndexOf(sub, StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                n++;
+                sb.Append(t.gameObject.activeInHierarchy ? "" : "[off] ").Append(PathOf(t)).Append("  ").Append(V(t.position))
+                  .Append("  ").Append(Comps(t.gameObject)).AppendLine();
+            }
+            for (int i = 0; i < t.childCount; i++) FindIn(t.GetChild(i), sub, inactive, sb, ref n, cap);
+        }
+
+        private static string Tree(string path, int depth)
+        {
+            var t = Need(path);
+            var sb = new StringBuilder();
+            TreeIn(t, 0, depth, sb);
+            return sb.ToString();
+        }
+
+        private static void TreeIn(Transform t, int d, int max, StringBuilder sb)
+        {
+            sb.Append(new string(' ', d * 2)).Append(t.gameObject.activeSelf ? "" : "[off] ").Append(t.name)
+              .Append("  lp=").Append(V(t.localPosition)).Append("  ").Append(Comps(t.gameObject)).AppendLine();
+            if (d >= max) { if (t.childCount > 0) sb.Append(new string(' ', d * 2 + 2)).Append("... ").Append(t.childCount).Append(" children").AppendLine(); return; }
+            for (int i = 0; i < t.childCount; i++) TreeIn(t.GetChild(i), d + 1, max, sb);
+        }
+
+        private static Type _buttonType;
+        private static Type ButtonType()
+        {
+            if (_buttonType != null) return _buttonType;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try { _buttonType = asm.GetType("UnityEngine.UI.Button", false); } catch { }
+                if (_buttonType != null) break;
+            }
+            return _buttonType;
+        }
+
+        private static string LabelOf(Transform t)
+        {
+            foreach (var c in t.GetComponentsInChildren<Component>(false))
+            {
+                if (c == null) continue;
+                var n = c.GetType().Name;
+                if (n != "Text" && n != "TextMeshProUGUI" && n != "TextMeshPro") continue;
+                var p = c.GetType().GetProperty("text");
+                if (p == null) continue;
+                try { var s = p.GetValue(c, null) as string; if (!string.IsNullOrEmpty(s)) return s.Replace("\n", " ").Trim(); } catch { }
+            }
+            return "";
+        }
+
+        private static string Buttons(string sub)
+        {
+            var ty = ButtonType();
+            if (ty == null) return "no UI module";
+            var sb = new StringBuilder();
+            var all = UnityEngine.Object.FindObjectsOfType(ty);
+            foreach (var o in all)
+            {
+                var c = o as Component;
+                if (c == null || !c.gameObject.activeInHierarchy) continue;
+                var path = PathOf(c.transform);
+                var label = LabelOf(c.transform);
+                if (sub != null && path.IndexOf(sub, StringComparison.OrdinalIgnoreCase) < 0
+                    && label.IndexOf(sub, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                bool inter = true;
+                try { inter = (bool)ty.GetMethod("IsInteractable").Invoke(c, null); } catch { }
+                sb.Append(inter ? "" : "[disabled] ").Append(path).Append("  \"").Append(label).Append("\"").AppendLine();
+            }
+            return sb.Length == 0 ? "no buttons" : sb.ToString();
+        }
+
+        private static string Click(string path)
+        {
+            var t = Need(path);
+            var ty = ButtonType();
+            var b = ty != null ? t.GetComponent(ty) : null;
+            if (b == null) return "no Button on " + path;
+            var ev = ty.GetProperty("onClick").GetValue(b, null) as UnityEngine.Events.UnityEvent;
+            if (ev == null) return "no onClick";
+            ev.Invoke();
+            return "clicked";
+        }
+
+        /// <summary>Click the first active, interactable button whose label or name matches.</summary>
+        private static string Press(string label)
+        {
+            var ty = ButtonType();
+            if (ty == null) return "no UI module";
+            foreach (var o in UnityEngine.Object.FindObjectsOfType(ty))
+            {
+                var c = o as Component;
+                if (c == null || !c.gameObject.activeInHierarchy) continue;
+                bool inter = true;
+                try { inter = (bool)ty.GetMethod("IsInteractable").Invoke(c, null); } catch { }
+                if (!inter) continue;
+                var l = LabelOf(c.transform);
+                if (!string.Equals(l, label, StringComparison.OrdinalIgnoreCase) && !string.Equals(c.name, label, StringComparison.OrdinalIgnoreCase)) continue;
+                var ev = ty.GetProperty("onClick").GetValue(c, null) as UnityEngine.Events.UnityEvent;
+                if (ev == null) return "no onClick";
+                ev.Invoke();
+                return "pressed " + PathOf(c.transform);
+            }
+            return "no button " + label;
+        }
+
+        private static IEnumerable<PlayMakerFSM> FsmsOn(Transform t, string fsmName)
+        {
+            foreach (var f in t.GetComponents<PlayMakerFSM>())
+                if (f != null && (fsmName == "*" || f.FsmName == fsmName)) yield return f;
+        }
+
+        private static string Fsms(string path, bool full)
+        {
+            var t = Need(path);
+            var sb = new StringBuilder();
+            foreach (var f in t.GetComponentsInChildren<PlayMakerFSM>(true))
+            {
+                if (f == null) continue;
+                sb.Append(PathOf(f.transform)).Append("  [").Append(f.FsmName).Append("] ")
+                  .Append(f.enabled ? "" : "(disabled) ").Append("@").Append(Safe(() => f.ActiveStateName)).AppendLine();
+                if (!full) continue;
+                try
+                {
+                    foreach (var g in f.FsmGlobalTransitions)
+                        sb.Append("    global ").Append(g.EventName).Append(" -> ").Append(g.ToState).AppendLine();
+                    foreach (var st in f.FsmStates)
+                    {
+                        sb.Append("    state \"").Append(st.Name).Append("\"");
+                        foreach (var tr in st.Transitions) sb.Append("  ").Append(tr.EventName).Append("->").Append(tr.ToState);
+                        sb.Append("  actions=");
+                        foreach (var ac in st.Actions) if (ac != null) sb.Append(ac.GetType().Name).Append(",");
+                        sb.AppendLine();
+                    }
+                }
+                catch (Exception ex) { sb.Append("    (couldn't read: ").Append(ex.Message).Append(")").AppendLine(); }
+            }
+            return sb.ToString();
+        }
+
+        private static string Event(string path, string fsm, string evt)
+        {
+            var t = Need(path);
+            int n = 0;
+            foreach (var f in FsmsOn(t, fsm)) { f.SendEvent(evt); n++; }
+            return "sent to " + n;
+        }
+
+        private static string SetState(string path, string fsm, string state)
+        {
+            var t = Need(path);
+            int n = 0;
+            foreach (var f in FsmsOn(t, fsm)) { f.Fsm.SetState(state); n++; }
+            return "set on " + n;
+        }
+
+        private static string Vars(string path, string fsm)
+        {
+            var t = Need(path);
+            var sb = new StringBuilder();
+            foreach (var f in FsmsOn(t, fsm))
+            {
+                sb.Append("[").Append(f.FsmName).Append("]").AppendLine();
+                foreach (var v in f.FsmVariables.GetAllNamedVariables())
+                    sb.Append("  ").Append(v.VariableType).Append(" ").Append(v.Name).Append(" = ").Append(Safe(() => v.ToString())).AppendLine();
+            }
+            return sb.ToString();
+        }
+
+        private static string SetVar(string path, string fsm, string name, string value)
+        {
+            var t = Need(path);
+            int n = 0;
+            foreach (var f in FsmsOn(t, fsm))
+            {
+                var vs = f.FsmVariables;
+                var vi = vs.FindFsmInt(name); if (vi != null) { vi.Value = I(value); n++; continue; }
+                var vf = vs.FindFsmFloat(name); if (vf != null) { vf.Value = F(value); n++; continue; }
+                var vb = vs.FindFsmBool(name); if (vb != null) { vb.Value = value == "1" || value == "true"; n++; continue; }
+                var vstr = vs.FindFsmString(name); if (vstr != null) { vstr.Value = value; n++; continue; }
+            }
+            return "set on " + n;
+        }
+
+        // ------------------------------------------------------------ the player
+
+        private static string PlayerInfo()
+        {
+            var p = _player != null ? _player() : null;
+            if (p == null) return "no player";
+            var cam = Camera.main;
+            return "player " + V(p.position) + " yaw " + p.eulerAngles.y.ToString("0", CultureInfo.InvariantCulture)
+                   + (cam != null ? "  camera " + PathOf(cam.transform) + " " + V(cam.transform.position) : "");
+        }
+
+        private static string Teleport(Vector3 to, float yaw)
+        {
+            var p = _player != null ? _player() : null;
+            if (p == null) return "no player";
+            var cc = p.GetComponent<CharacterController>();
+            bool was = cc != null && cc.enabled;
+            if (cc != null) cc.enabled = false;
+            p.position = to;
+            if (!float.IsNaN(yaw)) p.rotation = Quaternion.Euler(0f, yaw, 0f);
+            if (cc != null) cc.enabled = was;
+            var rb = p.GetComponent<Rigidbody>();
+            if (rb != null) { rb.position = to; rb.velocity = Vector3.zero; }
+            return "now at " + V(p.position);
+        }
+
+        private static string TeleportTo(string path, float dist)
+        {
+            var t = Need(path);
+            // Stand in front of it: along its forward, at floor height.
+            var fwd = t.forward; fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+            fwd.Normalize();
+            var at = t.position + fwd * dist;
+            var yaw = Quaternion.LookRotation(-fwd).eulerAngles.y;
+            return Teleport(at, yaw);
+        }
+
+        private static string Look(string path)
+        {
+            var t = Need(path);
+            var p = _player != null ? _player() : null;
+            if (p == null) return "no player";
+            var d = t.position - p.position; d.y = 0f;
+            if (d.sqrMagnitude > 0.0001f) p.rotation = Quaternion.LookRotation(d);
+            return "facing " + p.eulerAngles.y.ToString("0", CultureInfo.InvariantCulture);
+        }
+
+        private static string Shot(string name)
+        {
+            var ty = Type.GetType("UnityEngine.ScreenCapture, UnityEngine.ScreenCaptureModule", false);
+            if (ty == null) return "no ScreenCapture";
+            var file = Path.Combine(LocalTest.Folder, "shot_window" + (LocalTest.Slot + 1) + "_" + name + ".png");
+            ty.GetMethod("CaptureScreenshot", new[] { typeof(string) }).Invoke(null, new object[] { file });
+            return "saving " + file;
+        }
+
+        // ------------------------------------------------------------ machines
+
+        private static Machine FindMachine(string label)
+        {
+            if (_machines == null) return null;
+            Machine best = null;
+            foreach (var m in _machines())
+            {
+                if (m == null || m.Root == null) continue;
+                if (string.Equals(m.Label, label, StringComparison.OrdinalIgnoreCase)) return m;
+                if (best == null && m.Label != null && m.Label.IndexOf(label, StringComparison.OrdinalIgnoreCase) >= 0) best = m;
+            }
+            return best;
+        }
+
+        private static string Machines(string sub)
+        {
+            if (_machines == null) return "no registry";
+            var sb = new StringBuilder();
+            foreach (var m in _machines())
+            {
+                if (m == null || m.Root == null) continue;
+                if (sub != null && (m.Label ?? "").IndexOf(sub, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                sb.Append(m.Label).Append("  id=").Append(m.Id).Append("  ").Append(V(m.Root.position))
+                  .Append("  play=").Append(PathOf(m.Play))
+                  .Append(m.OwnedByMe ? "  [mine]" : m.Owner != 0 ? "  [owner " + m.OwnerName + "]" : "")
+                  .Append("  ctrl@").Append(m.Controller != null ? Safe(() => m.Controller.ActiveStateName) : "-")
+                  .AppendLine();
+            }
+            return sb.ToString();
+        }
+
+        // A timed record of a machine: one block per sample, every body, every
+        // spawned "(Clone)" under it, every unparented 2D clone near it. The
+        // owner's and the watcher's files can be laid side by side.
+        private sealed class WatchJob { public Machine M; public string Label; public float Until, Every, Next; public string File; public int Samples; }
+        private static readonly List<WatchJob> _watches = new List<WatchJob>();
+
+        private static string Watch(string label, float seconds, float every)
+        {
+            var m = FindMachine(label);
+            if (m == null) return "no machine like " + label;
+            var j = new WatchJob
+            {
+                M = m, Label = m.Label, Until = Time.realtimeSinceStartup + seconds, Every = every,
+                File = Path.Combine(LocalTest.Folder, "watch_window" + (LocalTest.Slot + 1) + "_" + Clean(m.Label) + ".txt")
+            };
+            try { System.IO.File.WriteAllText(j.File, "watch " + m.Label + " from window " + (LocalTest.Slot + 1) + " " + DateTime.Now.ToString("o") + Environment.NewLine); } catch { }
+            _watches.Add(j);
+            return "watching " + m.Label + " for " + seconds + "s into " + j.File;
+        }
+
+        private static string Snap(string label)
+        {
+            var m = FindMachine(label);
+            if (m == null) return "no machine like " + label;
+            return Describe(m);
+        }
+
+        /// <summary>What the watcher side is holding: physics stand-ins and loose-item copies, alive or not.</summary>
+        private static string StandIns()
+        {
+            if (Director == null) return "no director";
+            var sb = new StringBuilder();
+            const BindingFlags F = BindingFlags.NonPublic | BindingFlags.Instance;
+            var watched = typeof(PhysicsReplicator).GetField("_watched", F).GetValue(Director.Physics) as System.Collections.IDictionary;
+            foreach (System.Collections.DictionaryEntry e in watched)
+            {
+                var w = e.Value;
+                var si = w.GetType().GetField("StandIns").GetValue(w) as Dictionary<string, Rigidbody>;
+                sb.Append("physics ").Append(e.Key).Append(": ").Append(si.Count).Append(" stand-ins").AppendLine();
+                foreach (var kv in si)
+                {
+                    var rb = kv.Value;
+                    sb.Append("  ").Append(kv.Key).Append(" -> ");
+                    if (rb == null) { sb.Append((object)rb == null ? "null" : "DESTROYED").AppendLine(); continue; }
+                    var r = rb.GetComponentInChildren<Renderer>(true);
+                    sb.Append(rb.name).Append(" ").Append(V(rb.transform.position)).Append(rb.gameObject.activeInHierarchy ? " on" : " OFF")
+                      .Append(r == null ? " norenderer" : r.enabled ? " drawn" : " undrawn").Append(" parent=").Append(rb.transform.parent != null ? rb.transform.parent.name : "-").AppendLine();
+                }
+            }
+            var theirs = typeof(LooseItems).GetField("_theirs", F).GetValue(Director.Items) as System.Collections.IDictionary;
+            foreach (System.Collections.DictionaryEntry e in theirs)
+            {
+                var d = e.Value as System.Collections.IDictionary;
+                sb.Append("loose from ").Append(e.Key).Append(": ").Append(d.Count).AppendLine();
+                foreach (System.Collections.DictionaryEntry it in d)
+                {
+                    var go = it.Value.GetType().GetField("Go").GetValue(it.Value) as GameObject;
+                    sb.Append("  ").Append(it.Key).Append(" -> ").Append(go == null ? "gone" : go.name + " " + V(go.transform.position) + (go.activeInHierarchy ? " on" : " OFF")).AppendLine();
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static GameObject _test;
+        private static string TestSpawn(string prefab)
+        {
+            var src = LooseItems.FindPrefab(prefab);
+            if (src == null) return "no prefab " + prefab;
+            int n;
+            var go = AvatarFactory.InstantiateInert(src, out n);
+            go.name = "TCGMP_Test_" + prefab;
+            go.SetActive(true);
+            var p = _player != null ? _player() : null;
+            if (p != null) go.transform.position = p.position + p.forward * 1.5f + Vector3.up;
+            _test = go;
+            var sb = new StringBuilder("built, stripped " + n + "; left:");
+            foreach (var c in go.GetComponentsInChildren<Component>(true)) if (c != null) sb.Append(" ").Append(c.GetType().Name);
+            return sb.ToString();
+        }
+
+        private static string CheckSpawn()
+        {
+            if ((object)_test == null) return "none";
+            if (_test == null) return "DESTROYED";
+            var sb = new StringBuilder("alive at " + V(_test.transform.position) + (_test.activeInHierarchy ? " on" : " OFF") + ":");
+            foreach (var c in _test.GetComponentsInChildren<Component>(true)) if (c != null) sb.Append(" ").Append(c.GetType().Name);
+            return sb.ToString();
+        }
+
+        private static string Clean(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (var ch in s ?? "") sb.Append(char.IsLetterOrDigit(ch) ? ch : '_');
+            return sb.ToString();
+        }
+
+        private static void TickWatches()
+        {
+            for (int i = _watches.Count - 1; i >= 0; i--)
+            {
+                var j = _watches[i];
+                float now = Time.realtimeSinceStartup;
+                if (now > j.Until || j.M == null || j.M.Root == null)
+                {
+                    try { File.AppendAllText(j.File, "end after " + j.Samples + " samples" + Environment.NewLine); } catch { }
+                    _watches.RemoveAt(i);
+                    continue;
+                }
+                if (now < j.Next) continue;
+                j.Next = now + j.Every;
+                j.Samples++;
+                try { File.AppendAllText(j.File, DateTime.Now.ToString("HH:mm:ss.fff") + Environment.NewLine + Describe(j.M)); } catch { }
+            }
+        }
+
+        private static Type _rb2d;
+        private static Type Rb2D()
+        {
+            if (_rb2d != null) return _rb2d;
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try { _rb2d = asm.GetType("UnityEngine.Rigidbody2D", false); } catch { }
+                if (_rb2d != null) break;
+            }
+            return _rb2d;
+        }
+
+        public static string Describe(Machine m)
+        {
+            var sb = new StringBuilder();
+            var play = m.Play;
+            sb.Append("  ").Append(m.Label).Append(m.OwnedByMe ? " [mine]" : m.Owner != 0 ? " [owner " + m.OwnerName + "]" : " [free]")
+              .Append(" ctrl@").Append(m.Controller != null ? Safe(() => m.Controller.ActiveStateName) : "-").AppendLine();
+
+            int bodies = 0, sleeping = 0, kin = 0;
+            var lines = new List<string>();
+            foreach (var rb in play.GetComponentsInChildren<Rigidbody>(false))
+            {
+                bodies++;
+                if (rb.IsSleeping()) sleeping++;
+                if (rb.isKinematic) kin++;
+                if (lines.Count < 120)
+                    lines.Add("    rb " + Rel(play, rb.transform) + " " + V(play.InverseTransformPoint(rb.position))
+                              + (rb.isKinematic ? " kin" : "") + (rb.IsSleeping() ? " zz" : ""));
+            }
+            sb.Append("  bodies ").Append(bodies).Append(" (").Append(kin).Append(" kinematic, ").Append(sleeping).Append(" asleep)").AppendLine();
+
+            var ty2 = Rb2D();
+            int b2 = 0;
+            if (ty2 != null)
+            {
+                foreach (var c in play.GetComponentsInChildren(ty2, false))
+                {
+                    b2++;
+                    if (lines.Count < 160) lines.Add("    rb2d " + Rel(play, c.transform) + " " + V(play.InverseTransformPoint(c.transform.position)));
+                }
+                foreach (var o in UnityEngine.Object.FindObjectsOfType(ty2))
+                {
+                    var c = o as Component;
+                    if (c == null || c.transform.parent != null) continue;
+                    if ((c.transform.position - m.Root.position).sqrMagnitude > 25f) continue;
+                    b2++;
+                    if (lines.Count < 200) lines.Add("    near2d " + c.name + " " + V(play.InverseTransformPoint(c.transform.position)));
+                }
+            }
+            sb.Append("  2d bodies ").Append(b2).AppendLine();
+
+            // 3D things near it but not under it: spawned balls at the top of
+            // the scene on the owner, and our stand-ins for them on a watcher.
+            int n3 = 0;
+            foreach (var t in UnityEngine.Object.FindObjectsOfType<Transform>())
+            {
+                if (t == null || t.IsChildOf(play)) continue;
+                bool ours = t.name.StartsWith("TCGMP_", StringComparison.Ordinal) && !t.name.StartsWith("TCGMP_Stand_Avatar", StringComparison.Ordinal);
+                bool spawnedBody = t.name.EndsWith("(Clone)", StringComparison.Ordinal) && t.GetComponent<Rigidbody>() != null;
+                if (!ours && !spawnedBody) continue;
+                if ((t.position - m.Root.position).sqrMagnitude > 9f) continue;
+                if (t.root != null && t.root.name == "PLAYER") continue;
+                n3++;
+                var r = t.GetComponentInChildren<Renderer>();
+                if (lines.Count < 240) lines.Add("    near3d " + PathOf(t) + " " + V(play.InverseTransformPoint(t.position))
+                    + (t.gameObject.activeInHierarchy ? "" : " off") + (r != null && r.enabled ? " drawn" : " undrawn"));
+            }
+            sb.Append("  near 3d ").Append(n3).AppendLine();
+
+            // Spawned things under the machine: what a round makes.
+            int clones = 0;
+            foreach (var t in m.Root.GetComponentsInChildren<Transform>(true))
+            {
+                bool ours = t.name.StartsWith("TCGMP_", StringComparison.Ordinal);
+                if (!ours && (!t.gameObject.activeInHierarchy || !t.name.EndsWith("(Clone)", StringComparison.Ordinal))) continue;
+                clones++;
+                var r = t.GetComponentInChildren<Renderer>(true);
+                if (lines.Count < 260) lines.Add("    clone " + Rel(play, t) + " " + V(play.InverseTransformPoint(t.position)) + " kids=" + t.childCount
+                    + (t.gameObject.activeInHierarchy ? "" : " OFF") + (r == null ? " norenderer" : r.enabled ? "" : " undrawn"));
+            }
+            sb.Append("  clones ").Append(clones).AppendLine();
+            foreach (var l in lines) sb.Append(l).AppendLine();
+            return sb.ToString();
+        }
+
+        private static string Rel(Transform root, Transform t)
+        {
+            var p = PathOf(t);
+            var r = PathOf(root);
+            return p.StartsWith(r, StringComparison.Ordinal) ? "~" + p.Substring(r.Length) : p;
+        }
+    }
+}
