@@ -70,6 +70,7 @@ namespace TcgMultiplayer.Net
         public Action<byte[]> OnWorldClock;
         /// <summary>A carnival ride's pieces, from whoever is driving it.</summary>
         public Action<byte[]> OnRideState;
+        public Action<ulong, byte[]> OnBotState;
         /// <summary>A peer telling us which character they're playing, after the handshake.</summary>
         public Action<CSteamID, string> OnCharacter;
         public Action<CSteamID, byte[]> OnBodyProps;
@@ -436,6 +437,19 @@ namespace TcgMultiplayer.Net
         }
 
         /// <summary>Whoever drives a ride: its pieces, a few times a second. Unreliable: the next one replaces it.</summary>
+        public void SendBotState(byte[] payload, bool reliable)
+        {
+            if (State != SessionState.InLobby || Peers.Count == 0 || payload == null) return;
+            using (var w = new PacketWriter(Op.BotState))
+            {
+                w.Bytes(payload);
+                var bytes = w.ToArray();
+                CountSent(Op.BotState, bytes.Length, Peers.Count);
+                foreach (var p in Peers)
+                    _net.Send(p.Id, bytes, reliable ? SteamTransport.ChannelControl : SteamTransport.ChannelState, reliable);
+            }
+        }
+
         public void SendRideState(byte[] payload)
         {
             if (State != SessionState.InLobby || Peers.Count == 0 || payload == null) return;
@@ -1091,6 +1105,13 @@ namespace TcgMultiplayer.Net
                         {
                             var mask = pr.Bytes();
                             if (OnBodyProps != null) OnBodyProps(peer.Id, mask);
+                            break;
+                        }
+
+                        case Op.BotState:
+                        {
+                            var payload = pr.Bytes();
+                            if (OnBotState != null) OnBotState(peer.Id.m_SteamID, payload);
                             break;
                         }
 

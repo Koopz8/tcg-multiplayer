@@ -48,6 +48,11 @@ Next (beta, not released yet)
 * The bike shows up now. Before, you'd see your buddy floating down the
   road sitting on nothing while the bike stayed parked. Now the bike moves
   with them, wheels and pedals and all.
+* The bad bots are the same bots for everyone now. Before, every player
+  had their own gang that only ever chased them, so a bot could be
+  shooting your buddy while on your screen it was across town. Now the
+  host runs them, they go after whoever is closest, and when one comes for
+  you it really shoots you. Shooting a bot works no matter who does it.
 
 - Kooper
 

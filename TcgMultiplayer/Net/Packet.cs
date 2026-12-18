@@ -29,6 +29,7 @@ namespace TcgMultiplayer.Net
         BodyProps = 21,    // anyone -> everyone: which parts of my body are switched on
         WorldClock = 22,   // host -> everyone: time of day, day count, weather
         RideState = 23,    // host -> everyone: the carnival rides' angles and timers
+        BotState = 24,     // host -> everyone: the bad bots' targets and what's switched on; guest -> host: what you did to one
     }
 
     /// <summary>

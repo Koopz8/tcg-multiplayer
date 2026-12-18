@@ -108,6 +108,8 @@ namespace TcgMultiplayer
         internal static WorldClock Clock;
         private readonly RideSync _rides = new RideSync();
         internal static RideSync Rides;
+        internal static BotSync Bots;
+        private readonly BotSync _bots = new BotSync();
         private HarmonyLib.Harmony _harmony;
         private bool _initTried;
         private float _nextInitTry;
@@ -280,6 +282,8 @@ namespace TcgMultiplayer
 
             try { _machines.ApplyPatches(_harmony); }
             catch (Exception ex) { Warn("Harmony patching failed: " + ex); }
+            try { _bots.ApplyPatches(_harmony); }
+            catch (Exception ex) { Warn("Bot hooks failed: " + ex); }
 
             // A friend's round can play out on your machine, so Steam must not
             // hear about it. Blocked while a session or a rehearsal is running;
@@ -374,12 +378,28 @@ namespace TcgMultiplayer
             _rides.IDrive = RideIsMine;
             Clock = _clock;
             Rides = _rides;
+            Bots = _bots;
+            _bots.RemoteBodies = () => _avatars.RemoteBodies();
+            _bots.LocalPlayer = () => _avatars.Rig != null && _avatars.Rig.Valid ? _avatars.Rig.Root : null;
+            _bots.NameOfBody = t => _avatars.LabelOf(t);
+            _session.OnBotState += (from, payload) =>
+            {
+                if (_session.IsHost) _bots.ApplyFromGuest(payload, Time.realtimeSinceStartup);
+                else _bots.Apply(payload, Time.realtimeSinceStartup);
+            };
+            _bots.SendToHost = payload => _session.SendBotState(payload, true);
             _session.OnRideState += payload => _rides.Apply(payload, Time.realtimeSinceStartup);
             _session.OnWorldClock += payload => { WorldClock.Stamp s; if (WorldClock.TryDecode(payload, out s)) _clock.Apply(s); };
             _doWorld = () =>
             {
                 _world.Tick();
                 if (_session.IsHost) _session.SendWorldClock(_clock.TickHost(Time.realtimeSinceStartup));
+                if (_session.IsHost && _session.State == SessionState.InLobby)
+                {
+                    var bots = _bots.TickHost(Time.realtimeSinceStartup);
+                    if (bots != null) _session.SendBotState(bots, false);
+                }
+                else _bots.TickGuest(Time.realtimeSinceStartup);
                 var rides = _rides.Tick(Time.realtimeSinceStartup);
                 for (int i = 0; i < rides.Count; i++) _session.SendRideState(rides[i]);
             };

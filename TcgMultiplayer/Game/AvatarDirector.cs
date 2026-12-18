@@ -58,6 +58,18 @@ namespace TcgMultiplayer.Game
         }
         public bool RigReady { get { return _rig.Valid; } }
 
+        /// <summary>Every other player's body on this screen.</summary>
+        public IEnumerable<Transform> RemoteBodies()
+        {
+            foreach (var a in _avatars.Values) if (a.Alive) yield return a.Go.transform;
+        }
+
+        public string LabelOf(Transform t)
+        {
+            foreach (var a in _avatars.Values) if (a.Alive && a.Go.transform == t) return a.Label;
+            return t != null ? t.name : "?";
+        }
+
         /// <summary>The local player rig. Seating needs to move it; nothing else writes to it.</summary>
         public PlayerRig Rig { get { return _rig; } }
 

@@ -143,7 +143,9 @@ namespace TcgMultiplayer.Game
         /// </summary>
         public static readonly string[][] Ridden =
         {
-            new[] { "PLAYER_Vehicles/BIKE/BIKE_Vehicle", "BIKE" },
+            new[] { "PLAYER_Vehicles/BIKE/BIKE_Vehicle", "BIKE", "bodies" },
+            // The bad bots: the host's are the real ones (see BotSync).
+            new[] { BotSync.RootPath, BotSync.Group, "" },
         };
 
         private void Scan(float now)
@@ -154,9 +156,10 @@ namespace TcgMultiplayer.Game
                 var go = GameObject.Find(Ridden[i][0]);
                 if (go == null || !go.activeInHierarchy) continue;
                 GroupId(Ridden[i][1]);
-                Walk(go.transform, Ridden[i][1], true);
+                bool bodies = Ridden[i][2] == "bodies";
+                Walk(go.transform, Ridden[i][1], bodies);
                 Part top;
-                if (_byTransform.TryGetValue(go.transform, out top) && !top.Moving) { top.Moving = true; _moving.Add(top); }
+                if (bodies && _byTransform.TryGetValue(go.transform, out top) && !top.Moving) { top.Moving = true; _moving.Add(top); }
             }
             var carnival = GameObject.Find(CarnivalPath);
             if (carnival == null) return;

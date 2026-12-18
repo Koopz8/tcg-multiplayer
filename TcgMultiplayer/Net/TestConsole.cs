@@ -221,6 +221,7 @@ namespace TcgMultiplayer.Net
                     return sb.ToString();
                 }
                 case "rides": return Plugin.Rides != null ? Plugin.Rides.Report() : "no rides";
+                case "bots": return Plugin.Bots != null ? Plugin.Bots.Report() : "no bots";
                 case "sky": return Plugin.Clock != null ? Plugin.Clock.Report() : "no clock";
                 case "globals": return Globals(a.Count > 0 ? a[0] : "");
                 case "setvar": return SetVar(a[0], a[1], a[2], a[3]);
