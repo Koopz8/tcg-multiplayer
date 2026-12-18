@@ -1762,7 +1762,7 @@ namespace TcgMultiplayer.Game
 
             // Everything we switched on or off goes back exactly as it was.
             foreach (var kv in w.Originals)
-                if (kv.Key != null) kv.Key.SetActive(kv.Value);
+                if (kv.Key != null) Quiet.PutBack(kv.Key);
             Quiet.Restore(w.FsmWas);
 
             for (int i = 0; i < w.CollidersOff.Count; i++)
@@ -1802,7 +1802,7 @@ namespace TcgMultiplayer.Game
         private static void SetActiveRemembering(Watched w, GameObject go, bool on)
         {
             if (go == null || go.activeSelf == on) return;
-            if (!w.Originals.ContainsKey(go)) w.Originals[go] = go.activeSelf;
+            if (!w.Originals.ContainsKey(go)) w.Originals[go] = Quiet.OriginalActive(go);
             if (on) Quiet.Activate(go, w.FsmWas);
             else go.SetActive(false);
         }

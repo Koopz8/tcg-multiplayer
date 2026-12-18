@@ -562,7 +562,7 @@ namespace TcgMultiplayer.Game
         private static void SetActiveRemembering(Watched w, GameObject go, bool on)
         {
             if (go == null || go.activeSelf == on) return;
-            if (!w.OriginalActive.ContainsKey(go)) w.OriginalActive[go] = go.activeSelf;
+            if (!w.OriginalActive.ContainsKey(go)) w.OriginalActive[go] = Quiet.OriginalActive(go);
             if (on) Quiet.Activate(go, w.FsmWas);
             else go.SetActive(false);
         }
@@ -608,7 +608,7 @@ namespace TcgMultiplayer.Game
             foreach (var kv in w.OriginalText)
                 if (kv.Key.Comp != null) WriteText(kv.Key, kv.Value);
             foreach (var kv in w.OriginalActive)
-                if (kv.Key != null) kv.Key.SetActive(kv.Value);
+                if (kv.Key != null) Quiet.PutBack(kv.Key);
             Quiet.Restore(w.FsmWas);
             Quiet.Restore2D(w.Sim2DWas);
             Visual.RestoreShown(w.ShownWas);

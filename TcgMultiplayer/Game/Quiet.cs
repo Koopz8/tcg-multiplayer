@@ -21,6 +21,36 @@ namespace TcgMultiplayer.Game
     {
         public static int FsmsSilenced;
 
+        // ------------------------------------- one record of "how it was"
+        // Physics and the screen mirror each switch things on and off and each
+        // put them back. They used to keep separate notes. On skee ball,
+        // physics switched the round controller on first, so when the screen
+        // mirror later touched it, it noted "was on" — and on release put it
+        // back ON, after physics had already re-enabled its FSM. The watcher's
+        // own skee game started and took their arm. Now the first note wins,
+        // and both put it back to the same thing.
+        private static readonly Dictionary<GameObject, bool> _was = new Dictionary<GameObject, bool>();
+        private static readonly Dictionary<GameObject, int> _holders = new Dictionary<GameObject, int>();
+
+        /// <summary>How go was before anyone of ours touched it; counts the caller as a holder.</summary>
+        public static bool OriginalActive(GameObject go)
+        {
+            bool was;
+            if (!_was.TryGetValue(go, out was)) { was = go.activeSelf; _was[go] = was; }
+            int n; _holders.TryGetValue(go, out n); _holders[go] = n + 1;
+            return was;
+        }
+
+        /// <summary>A holder is done with go: put it back to how it was before any of us.</summary>
+        public static void PutBack(GameObject go)
+        {
+            if (go == null) return;
+            bool was;
+            if (_was.TryGetValue(go, out was) && go.activeSelf != was) go.SetActive(was);
+            int n; _holders.TryGetValue(go, out n);
+            if (n <= 1) { _holders.Remove(go); _was.Remove(go); } else _holders[go] = n - 1;
+        }
+
         public static void Activate(GameObject go, Dictionary<Behaviour, bool> fsmWas)
         {
             if (go == null || go.activeSelf) return;
