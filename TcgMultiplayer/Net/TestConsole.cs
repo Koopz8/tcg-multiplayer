@@ -231,7 +231,8 @@ namespace TcgMultiplayer.Net
                     for (int i = 0; i < cur.childCount; i++)
                     {
                         var c = cur.GetChild(i);
-                        if (c.name == name) { if (seen == want) { found = c; break; } seen++; }
+                        // "*" is any child: Stackem Up's row is Panel_3ROW, 2ROW or 1ROW depending on what's left.
+                        if (c.name == name || (name == "*" && c.gameObject.activeSelf)) { if (seen == want) { found = c; break; } seen++; }
                     }
                 }
                 if (found == null) return null;

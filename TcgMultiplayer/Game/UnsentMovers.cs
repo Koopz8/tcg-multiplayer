@@ -168,7 +168,12 @@ namespace TcgMultiplayer.Game
         private float _rescanAt;
         private Func<Transform, bool> _sentByScreen;
         /// <summary>A round spawns things (Speed Drop's balls); walk again now and then to pick them up.</summary>
-        private const float RescanEvery = 2f;
+        // Half a second, not two: a Stackem Up row is spawned, slides and
+        // stops inside a second and a half, so a two-second walk often first
+        // saw it already stopped and it never went out at all.
+        private const float RescanEvery = 0.5f;
+        private bool _firstWalk;
+        private ushort _nextId;
 
         /// <summary>Called on the screen mirror's clock while we own a machine.</summary>
         public void Sample(Machine m, Func<Transform, bool> sentByScreen)
@@ -179,6 +184,7 @@ namespace TcgMultiplayer.Game
             if (Time.time >= _rescanAt)
             {
                 _rescanAt = Time.time + RescanEvery;
+                Prune();
                 Walk(_root, _root, "", sentByScreen);
             }
 
@@ -204,26 +210,42 @@ namespace TcgMultiplayer.Game
                     // card goes back to their hand) is not the machine's.
                     if (!p.T.IsChildOf(_root)) continue;
                     p.Moves++;
-                    if (!p.Live && _live.Count < MaxLive)
-                    {
-                        p.Live = true;
-                        p.Id = (ushort)_live.Count;
-                        _live.Add(p);
-                    }
+                    MakeLive(p);
                 }
             }
+        }
+
+        private void MakeLive(Part p)
+        {
+            if (p.Live || _live.Count >= MaxLive) return;
+            p.Live = true;
+            p.Id = _nextId++;
+            _live.Add(p);
         }
 
         private void Begin(Machine m, Func<Transform, bool> sentByScreen)
         {
             _parts.Clear();
             _live.Clear();
+            _nextId = 0;
             _machine = m.Id;
             _label = m.Label;
             _root = m.Play;
             _known.Clear();
+            _firstWalk = true;
             Walk(_root, _root, "", sentByScreen);
+            _firstWalk = false;
             _rescanAt = Time.time + RescanEvery;
+        }
+
+        /// <summary>Parts whose object is gone (last round's Stackem Up board) stop counting toward the cap.</summary>
+        private void Prune()
+        {
+            for (int i = _parts.Count - 1; i >= 0; i--)
+                if (_parts[i].T == null) _parts.RemoveAt(i);
+            for (int i = _live.Count - 1; i >= 0; i--)
+                if (_live[i].T == null) _live.RemoveAt(i);
+            _known.RemoveWhere(t => t == null);
         }
 
         private bool Walk(Transform t, Transform root, string key, Func<Transform, bool> sentByScreen)
@@ -247,6 +269,12 @@ namespace TcgMultiplayer.Game
                 np.Vis = Visual.Shown(t);
                 np.HasCol = Visual.TryColor(t, out np.Col);
                 _parts.Add(np);
+                // Spawned since the lease began: the watcher hasn't got it, so
+                // it goes out now with where it is, moving or not. Waiting for
+                // it to move missed every row that had already stopped, and a
+                // row whose blocks moved but which itself didn't was rebuilt on
+                // the watcher at the prefab's position and stayed there.
+                if (!_firstWalk) MakeLive(np);
             }
             return draws;
         }
