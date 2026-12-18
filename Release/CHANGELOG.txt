@@ -1,6 +1,23 @@
 CHANGELOG
 =========
 
+Next (beta, not released yet)
+-----------------------------
+* Speed Drop's balls show for the person watching now. They were getting
+  built on your screen and then deleted by the game a fifth of a second
+  later, so all you ever saw was an empty machine.
+* Stackem Up works for the watcher too. Every row shows up and slides
+  across, and it stops where the player's did. Before, row 2 never showed
+  and the later rows just sat there frozen.
+* Fixed the balls in Claw Madness vanishing when you watch someone play it.
+  Your own game was packing them away a second into their round, and after
+  they walked off your claw was nearly empty. Now all 99 balls sit where
+  they are on the player's screen, including the one they win.
+* Fixed a leftover copy of the last few balls hanging around after a round
+  ended.
+
+- Kooper
+
 0.16.17 (beta)
 --------------
 * Watching someone play is actually live now, both ways. Before this the
