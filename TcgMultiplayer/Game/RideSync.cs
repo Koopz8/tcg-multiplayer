@@ -146,6 +146,25 @@ namespace TcgMultiplayer.Game
             new[] { "PLAYER_Vehicles/BIKE/BIKE_Vehicle", "BIKE", "bodies" },
             // The bad bots: the host's are the real ones (see BotSync).
             new[] { BotSync.RootPath, BotSync.Group, "" },
+            // Traffic: the host's cars and the bus are the real ones. They
+            // run along splines on their own, so each screen had its own rush
+            // hour and the bus your buddy was waiting for was somewhere else.
+            // Only the body itself: wheels and lights keep turning locally.
+            new[] { "OUTSIDE Starts OFF/BUS_AI", "TRAFFIC", "top" },
+            new[] { "FORKLIFT_AI_Forkpath UFO", "TRAFFIC", "top" },
+            new[] { "FORKLIFT_AI_Forkpath", "TRAFFIC", "top" },
+            new[] { "GARBAGETRUCK_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "HATCH_GHETTO_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "HATCH_HIP_AI_Traffic01", "TRAFFIC", "top" },
+            new[] { "POLICE_AI_Traffic", "TRAFFIC", "top" },
+            new[] { "STAKETRUCK_AI_Traffic01", "TRAFFIC", "top" },
+            new[] { "STAKETRUCK_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "SEMI02 ONLY_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "SEMI ONLY_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "SEMI ONLY_AI_Traffic01", "TRAFFIC", "top" },
+            new[] { "HOTROD_YELLOW_AI_Traffic01", "TRAFFIC", "top" },
+            new[] { "HOTROD_BLUE_AI_Buspath", "TRAFFIC", "top" },
+            new[] { "LAMBO_AI_Traffic01", "TRAFFIC", "top" },
         };
 
         private void Scan(float now)
@@ -156,8 +175,9 @@ namespace TcgMultiplayer.Game
                 var go = GameObject.Find(Ridden[i][0]);
                 if (go == null || !go.activeInHierarchy) continue;
                 GroupId(Ridden[i][1]);
-                bool bodies = Ridden[i][2] == "bodies";
-                Walk(go.transform, Ridden[i][1], bodies);
+                string mode = Ridden[i][2];
+                bool bodies = mode == "bodies" || mode == "top";
+                Walk(go.transform, Ridden[i][1], bodies, mode != "top");
                 Part top;
                 if (bodies && _byTransform.TryGetValue(go.transform, out top) && !top.Moving) { top.Moving = true; _moving.Add(top); }
             }
@@ -170,7 +190,7 @@ namespace TcgMultiplayer.Game
                 if (!IsRidePiece(top) || !top.gameObject.activeInHierarchy) continue;
                 var g = GroupOf(top.name);
                 GroupId(g);
-                Walk(top, g, false);
+                Walk(top, g, false, true);
             }
             if (_scannedOnce && !_said && _moving.Count > 0)
             {
@@ -180,7 +200,7 @@ namespace TcgMultiplayer.Game
             _scannedOnce = true;
         }
 
-        private void Walk(Transform t, string group, bool bodies)
+        private void Walk(Transform t, string group, bool bodies, bool deep)
         {
             if (_parts.Count >= MaxParts * 8) return;
             if (t.name == "PLAYER" || t.name.StartsWith("TCGMP_", StringComparison.Ordinal)) return;
@@ -221,7 +241,7 @@ namespace TcgMultiplayer.Game
                 part.LastPos = t.localPosition; part.LastRot = t.localRotation;
             }
 
-            for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i), group, bodies);
+            if (deep) for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i), group, bodies, true);
         }
 
         /// <summary>Everyone: packets for the rides we drive (empty when it isn't time).</summary>

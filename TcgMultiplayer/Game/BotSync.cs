@@ -157,6 +157,7 @@ namespace TcgMultiplayer.Game
                 // from the saved data, which is exactly what undoes this.
                 FsmStateAction[] acts;
                 try { acts = st.Actions; } catch { continue; }
+                if (acts == null || acts.Length == 0) continue;
                 if (acts == null) continue;
                 foreach (var a in acts)
                 {

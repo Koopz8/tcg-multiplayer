@@ -883,7 +883,7 @@ namespace TcgMultiplayer.Net
                 foreach (var st in fsm.FsmStates)
                 {
                     if (st.Name != stateName) continue;
-                    st.LoadActions();
+                    if (st.Actions == null || st.Actions.Length == 0) st.LoadActions();
                     int i = 0;
                     foreach (var act in st.Actions)
                     {
@@ -941,7 +941,7 @@ namespace TcgMultiplayer.Net
                 foreach (var st in states)
                 {
                     HutongGames.PlayMaker.FsmStateAction[] acts;
-                    try { st.LoadActions(); acts = st.Actions; } catch { continue; }
+                    try { acts = st.Actions; if (acts == null || acts.Length == 0) { st.LoadActions(); acts = st.Actions; } } catch { continue; }
                     if (acts == null) continue;
                     foreach (var act in acts)
                     {

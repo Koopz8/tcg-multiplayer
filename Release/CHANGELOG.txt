@@ -53,6 +53,11 @@ Next (beta, not released yet)
   shooting your buddy while on your screen it was across town. Now the
   host runs them, they go after whoever is closest, and when one comes for
   you it really shoots you. Shooting a bot works no matter who does it.
+* Traffic and the bus drive the same for everyone. Every screen had its own
+  rush hour, so the car that just hit you wasn't there for your buddy and
+  the bus you were both waiting on showed up at different times.
+* Unlocking the mall, the UFO, Larry's and the rest now opens it up on
+  everyone's screen right away, whoever pays for it.
 
 - Kooper
 
