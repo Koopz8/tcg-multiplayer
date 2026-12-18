@@ -198,6 +198,17 @@ namespace TcgMultiplayer.Game
             Tracked = _mine.Count;
         }
 
+        private static int _ticketLayer = -2;
+        private static int TicketLayer { get { if (_ticketLayer == -2) _ticketLayer = LayerMask.NameToLayer("TICKET"); return _ticketLayer; } }
+
+        /// <summary>The physics stream's reach around a machine we own (PhysicsReplicator's near radius).</summary>
+        private static bool BesideOwnedMachine(IEnumerable<Machine> machines, Vector3 p)
+        {
+            foreach (var m in machines)
+                if (m != null && m.OwnedByMe && m.Root != null && (m.Root.position - p).sqrMagnitude <= PhysicsReplicator.NearRadius * PhysicsReplicator.NearRadius) return true;
+            return false;
+        }
+
         private void Scan(IEnumerable<Machine> machines, PlayerRig rig, float now)
         {
             Rigidbody[] all;
@@ -229,6 +240,11 @@ namespace TcgMultiplayer.Game
                 bool underMachine = false;
                 for (int r = 0; r < roots.Count; r++) if (t.IsChildOf(roots[r])) { underMachine = true; break; }
                 if (underMachine) continue;
+                // Spawned beside a machine we're playing (Speed Drop's balls):
+                // the physics stream already sends those at its own rate, and
+                // sending them here too drew every ball twice. Tickets are
+                // ours to send; the physics stream leaves that layer alone.
+                if (rb.gameObject.layer != TicketLayer && BesideOwnedMachine(machines, t.position)) continue;
                 if (player != null && (t.position - player.position).sqrMagnitude > NearRadius * NearRadius) continue;
                 if (rb.GetComponentInChildren<Renderer>(true) == null) continue;
 
@@ -506,11 +522,11 @@ namespace TcgMultiplayer.Game
             }
 
             GameObject go;
-            try { go = UnityEngine.Object.Instantiate(src); }
+            int stripped;
+            try { go = AvatarFactory.InstantiateInert(src, out stripped); }
             catch (Exception ex) { Plugin.Warn("Couldn't clone " + prefab + ": " + ex.Message); return null; }
             go.name = "TCGMP_Item_" + from + "_" + id;
             go.SetActive(true);
-            int stripped = AvatarFactory.Strip(go);
             if (_prefabs.Count <= 8)
                 Plugin.Log("Showing " + prefab + " for a peer (stripped " + stripped + " components).");
             return go;

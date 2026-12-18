@@ -196,6 +196,52 @@ namespace TcgMultiplayer.Game
             return flattened;
         }
 
+        /// <summary>
+        /// A picture of a prefab: built inside a switched-off holder so none of
+        /// the game's own scripts on it ever wake up, then stripped of
+        /// everything that runs, and only then handed back (switched off, for
+        /// the caller to place and show).
+        ///
+        /// Instantiating it live and stripping after was not enough. Speed
+        /// Drop's ball carries DontGoThroughThings, which Strip doesn't know
+        /// and leaves on; with its rigidbody gone it took the copy down within
+        /// 0.2 s, every time, so the watcher's balls were built and destroyed
+        /// before anyone saw one. Anything from the game's own assembly goes,
+        /// and nothing of the game's gets an Awake to do that in.
+        /// </summary>
+        internal static GameObject InstantiateInert(GameObject src, out int stripped)
+        {
+            stripped = 0;
+            var holder = new GameObject("TCGMP_Holder");
+            holder.SetActive(false);
+            GameObject go = null;
+            try
+            {
+                go = UnityEngine.Object.Instantiate(src, holder.transform, false);
+                go.SetActive(false);
+                stripped = StripGameScripts(go) + Strip(go);
+                go.transform.SetParent(null, true);
+            }
+            finally { UnityEngine.Object.Destroy(holder); }
+            return go;
+        }
+
+        /// <summary>Every behaviour from the game's own code. Unity's (renderers, UI, TextMesh Pro) stay.</summary>
+        internal static int StripGameScripts(GameObject root)
+        {
+            int removed = 0;
+            var bs = root.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < bs.Length; i++)
+            {
+                var b = bs[i];
+                if (b == null) continue;
+                var asm = b.GetType().Assembly.GetName().Name;
+                if (asm != "Assembly-CSharp" && asm != "Assembly-CSharp-firstpass") continue;
+                try { UnityEngine.Object.DestroyImmediate(b); removed++; } catch { }
+            }
+            return removed;
+        }
+
         internal static int Strip(GameObject root)
         {
             int removed = 0;

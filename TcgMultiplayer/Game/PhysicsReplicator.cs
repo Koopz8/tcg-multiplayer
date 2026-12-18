@@ -419,7 +419,7 @@ namespace TcgMultiplayer.Game
         }
 
         private const string NearPrefix = "~near/";
-        private const float NearRadius = 3f;
+        internal const float NearRadius = 3f;
         private readonly List<Rigidbody> _near = new List<Rigidbody>(32);
         private float _nearAt;
         private uint _nearMachine;
@@ -659,7 +659,28 @@ namespace TcgMultiplayer.Game
             // up late, gets a fresh one soon.
             bool newMachine = _lastSentMachine != m.Id;
             GatherOwner(m, _bodies, null);
-            if (_bodies.Count == 0) return null;
+            if (_bodies.Count == 0)
+            {
+                // The last body went (Speed Drop's final ball fell in the
+                // bucket). Saying nothing left the watcher's copy of it parked
+                // on the turntable after the round, since a stand-in is only
+                // hidden by a manifest that doesn't name it. One empty manifest
+                // says so; then quiet until something spawns again.
+                if (_lastSentBodies.Count == 0 || newMachine) return null;
+                _lastSentBodies.Clear();
+                ManifestsSent++;
+                PacketsSent++;
+                var empty = new byte[9];
+                int eo = 0;
+                WriteU16(empty, ref eo, 0);
+                WriteU16(empty, ref eo, (ushort)(FlagManifest | FlagSparse));
+                empty[eo++] = _keyGen;
+                WriteU16(empty, ref eo, 0);   // no definitions
+                WriteU16(empty, ref eo, 0);   // no poses
+                SentBodiesLastPacket = 0;
+                SentMovedLastPacket = 0;
+                return empty;
+            }
 
             bool changed = newMachine || _bodies.Count != _lastSentBodies.Count;
             if (!changed)
@@ -1689,7 +1710,12 @@ namespace TcgMultiplayer.Game
             }
 
             GameObject go;
-            try { go = UnityEngine.Object.Instantiate(src); }
+            int stripped;
+            // Off until a pose for it turns up. A stand-in has no idea where it
+            // belongs when it is made, and the prefab's own position is usually
+            // nowhere useful — three hundred chests appearing in a heap for a
+            // moment is worse than three hundred appearing a little late.
+            try { go = AvatarFactory.InstantiateInert(src, out stripped); }
             catch (Exception ex)
             {
                 w.StandInGaveUp.Add(key);
@@ -1698,12 +1724,6 @@ namespace TcgMultiplayer.Game
             }
 
             go.name = OursPrefix + w.StandIns.Count;
-            // Off until a pose for it turns up. A stand-in has no idea where it
-            // belongs when it is made, and the prefab's own position is usually
-            // nowhere useful — three hundred chests appearing in a heap for a
-            // moment is worse than three hundred appearing a little late.
-            go.SetActive(false);
-            AvatarFactory.Strip(go);
             try { go.transform.SetParent(m.Root, true); } catch { }
 
             // Strip takes the rigidbody with everything else; it gets one back,
