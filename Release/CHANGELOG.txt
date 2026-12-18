@@ -34,6 +34,20 @@ Next (beta, not released yet)
 * Fixed rides kicking you off a couple seconds in. The Tower of Power
   lifting you up counted as you walking away from it.
 * Fixed balloons in Balloon Pop being sent twice.
+* Cars work in co-op now. When the host buys the golf cart, van, Lambo or
+  superkart it shows up at the dealer for everyone, even people who were
+  already in the game. Anyone can drive it, your buddy can ride along, and
+  it drives the same on both screens.
+* Unlocks the host gets now reach players who are already in the game, not
+  just people who join after.
+* Fixed taking turns in a car. After one person drove and got out, the next
+  driver had the engine running and the car wouldn't budge. Same if you
+  hopped in while the last driver was still climbing out.
+* Fixed the car not letting go of the driver after they got out, so nobody
+  else could drive it.
+* The bike shows up now. Before, you'd see your buddy floating down the
+  road sitting on nothing while the bike stayed parked. Now the bike moves
+  with them, wheels and pedals and all.
 
 - Kooper
 

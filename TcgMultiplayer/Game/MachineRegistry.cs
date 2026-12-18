@@ -247,6 +247,19 @@ namespace TcgMultiplayer.Game
             public string OwnerName;
             public bool OwnedByMe;
             public int BodyCount;
+
+            /// <summary>
+            /// How big it is and where the driver sits. Not carried over
+            /// either, so the first time anyone teleported or a district
+            /// loaded mid-drive, the golf cart went back to "moves, but it's
+            /// not something you can sit in" and nobody could ride along.
+            /// </summary>
+            public Vector3 Extents;
+            public bool MeasuredExtents;
+            public Vector3 DriverLocal;
+            public bool HasDriverLocal;
+            public ulong[] Seats;
+            public int MySeat;
         }
 
         private readonly Dictionary<uint, Learned> _learned = new Dictionary<uint, Learned>();
@@ -257,7 +270,7 @@ namespace TcgMultiplayer.Game
             foreach (var kv in _byId)
             {
                 var m = kv.Value;
-                if (m.Body == null && !m.IsMover && !m.Frozen && m.Owner == 0 && m.BodyCount < 0) continue;
+                if (m.Body == null && !m.IsMover && !m.Frozen && m.Owner == 0 && m.BodyCount < 0 && !m.MeasuredExtents && m.Seats.Count == 0) continue;
                 _learned[kv.Key] = new Learned
                 {
                     Body = m.Body,
@@ -268,6 +281,12 @@ namespace TcgMultiplayer.Game
                     OwnerName = m.OwnerName,
                     OwnedByMe = m.OwnedByMe,
                     BodyCount = m.BodyCount,
+                    Extents = m.Extents,
+                    MeasuredExtents = m.MeasuredExtents,
+                    DriverLocal = m.DriverLocal,
+                    HasDriverLocal = m.HasDriverLocal,
+                    Seats = m.Seats.ToArray(),
+                    MySeat = m.MySeat,
                 };
             }
 
@@ -320,6 +339,10 @@ namespace TcgMultiplayer.Game
                     machine.OwnerName = known.OwnerName;
                     machine.OwnedByMe = known.OwnedByMe;
                     machine.BodyCount = known.BodyCount;
+                    if (known.MeasuredExtents) { machine.Extents = known.Extents; machine.MeasuredExtents = true; }
+                    if (known.Seats != null) machine.Seats.AddRange(known.Seats);
+                    machine.MySeat = known.MySeat;
+                    if (known.HasDriverLocal) { machine.DriverLocal = known.DriverLocal; machine.HasDriverLocal = true; }
                     if (known.Body != null)
                     {
                         machine.Body = known.Body;

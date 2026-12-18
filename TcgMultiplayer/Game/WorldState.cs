@@ -159,6 +159,13 @@ namespace TcgMultiplayer.Game
             _nextPollAt = Time.time + 0.5f;
             if (!Resolve()) return;
 
+            if (_vehiclesDue)
+            {
+                _vehiclesDue = false;
+                try { BringOutVehicles(); } catch (Exception ex) { Plugin.Warn("Couldn't bring out a vehicle: " + ex.Message); }
+                if (VehiclesChanged != null) VehiclesChanged();
+            }
+
             // Save just finished loading? This is where a pending visit is taken.
             if (_visitPending && !TryStash()) return;
 
@@ -201,8 +208,13 @@ namespace TcgMultiplayer.Game
                 // of the host's island does not.
                 if (_visiting) _earnedWhileVisiting.Add(v.Name);
 
+                if (v.Name.IndexOf("Purchased", StringComparison.OrdinalIgnoreCase) >= 0 && VehiclesChanged != null) VehiclesChanged();
                 if (!send) continue;
-                _session.SendWorldVar(v.Name, now);
+                // The host's own change is already decided: it goes straight
+                // out to everyone. Sent as a request it went to "the host",
+                // which from the host is nobody, so a cart the host bought or
+                // a door the host unlocked never reached anyone already in.
+                _session.SendWorldVar(v.Name, now, asHost: _session.IsHost);
                 ChangesSent++;
                 Plugin.Log("World change: " + v.Name + " = " + now);
             }
@@ -360,9 +372,55 @@ namespace TcgMultiplayer.Game
                 v.RawValue = Coerce(v, value);
                 _last[name] = v.RawValue;
                 ChangesApplied++;
+                if (name.IndexOf("Purchased", StringComparison.OrdinalIgnoreCase) >= 0 && IsOwned(v.RawValue))
+                    _vehiclesDue = true;
             }
             catch (Exception ex) { Plugin.Warn("World apply failed for " + name + ": " + ex.Message); }
             finally { _applying = false; }
+        }
+
+        private bool _vehiclesDue;
+        /// <summary>A vehicle was bought, here or by the host: the machine list needs another look.</summary>
+        public Action VehiclesChanged;
+
+        private static bool IsOwned(object v)
+        {
+            if (v is bool) return (bool)v;
+            if (v is int) return (int)v > 0;
+            return false;
+        }
+
+        /// <summary>
+        /// A vehicle the host owns, brought out on this island.
+        ///
+        /// Each dealer lot (GOLF CART OWNRSHP CNTRL and friends) asks once, as
+        /// the save loads, whether you own its vehicle, and either parks it
+        /// for sale or switches the real one on. The purchase flag arriving a
+        /// minute later changes nothing, so the host's new golf cart simply
+        /// wasn't there for anyone else. Sending each lot that is still
+        /// showing its for-sale dummy back to its own load step asks again.
+        /// </summary>
+        private static void BringOutVehicles()
+        {
+            var outside = GameObject.Find("OUTSIDE Starts OFF");
+            if (outside == null) return;
+            var t = outside.transform;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                var lot = t.GetChild(i);
+                if (!lot.name.EndsWith("OWNRSHP CNTRL", StringComparison.Ordinal)) continue;
+                foreach (var fsm in lot.GetComponents<PlayMakerFSM>())
+                {
+                    if (fsm == null || fsm.ActiveStateName != "Position the car For Sale SPOT") continue;
+                    foreach (var st in fsm.FsmStates)
+                    {
+                        if (!st.Name.StartsWith("Load ", StringComparison.Ordinal)) continue;
+                        Plugin.Log("World: asking " + lot.name + " again whether its vehicle is owned.");
+                        fsm.Fsm.SetState(st.Name);
+                        break;
+                    }
+                }
+            }
         }
 
         /// <summary>Values arrive as int/float/bool; make sure the type matches the variable.</summary>

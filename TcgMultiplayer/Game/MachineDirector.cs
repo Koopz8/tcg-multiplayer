@@ -209,7 +209,21 @@ namespace TcgMultiplayer.Game
                 // is the machine going still, which is evidence rather than a
                 // name. See TickHandBack.
                 if (Occupancy.LooksLikeLeaving(state) && m.OwnedByMe)
+                {
                     live._leavingSince = Time.time;
+                    // Getting out of a car leaves you a step from its door,
+                    // which is still "aboard" by distance, so the driver never
+                    // got out as far as the mod knew and kept the car: the
+                    // next person to get in was fighting the last driver's
+                    // stream and crept along at walking pace. The game saying
+                    // you're out is better evidence than a distance.
+                    if (live.RidingMachine == m.Id)
+                    {
+                        Plugin.Log("Ride: got out of " + m.Label + " (the game says so).");
+                        live.RidingMachine = 0;
+                        live._rideConfidence.Clear();
+                    }
+                }
 
                 // And the round is running: whatever asked for a hand-back
                 // before this was wrong about it.
@@ -319,6 +333,12 @@ namespace TcgMultiplayer.Game
             // samples that agree with each other, and a floor between rebuilds.
             // A district coming online is a step change that stays; coins are
             // churn that doesn't.
+            if (RebuildAt > 0f && Time.time >= RebuildAt)
+            {
+                RebuildAt = 0f;
+                _lastRebuildAt = Time.time;
+                _registry.Rebuild();
+            }
             if (Time.time >= _nextScanCheckAt)
             {
                 _nextScanCheckAt = Time.time + 2f;
@@ -452,6 +472,14 @@ namespace TcgMultiplayer.Game
             try { return PlayMakerFSM.FsmList.Count; } catch { return -1; }
         }
 
+        /// <summary>
+        /// Look again at this time. A vehicle switching on after you buy it
+        /// adds ten-odd FSMs, well under the step that counts as a district
+        /// loading, so a cart bought mid-session was never a machine: nobody
+        /// could claim it, stream it or ride along in it.
+        /// </summary>
+        public float RebuildAt;
+
         public void RebuildNow()
         {
             _dirty = false;
@@ -482,6 +510,7 @@ namespace TcgMultiplayer.Game
                 // control of their own exit.
                 Plugin.Log("Machine " + m.Label + " is in use by "
                            + (m.OwnerName ?? "someone else") + " — not claiming.");
+                _refusedAt[m.Id] = Time.time;
                 return;
             }
 
@@ -578,7 +607,7 @@ namespace TcgMultiplayer.Game
                 if (MyMachine != m.Id) { _lastOwnMotionAt = Time.time; _leavingSince = -1f; _awaySince = -1f; }
                 MyMachine = m.Id;
                 Physics.ReleaseMachine(m.Id); Screen.Release(m.Id);
-                Movers.Release(m.Id);            // we drive it now, nobody streams it to us
+                Movers.ReleaseToDrive(m, SittingIn(m));   // we drive it now, nobody streams it to us
             }
 
             // Seat 0 follows ownership, always. The driver's seat is not
@@ -601,6 +630,7 @@ namespace TcgMultiplayer.Game
                     Ride.Leave(RigSource != null ? RigSource() : null, "the driver got out", m);
 
                 Plugin.Log("Machine free: " + m.Label);
+                ClaimIfStillInside(m);
             }
             else if (!m.OwnedByMe)
             {
@@ -1025,6 +1055,43 @@ namespace TcgMultiplayer.Game
         }
 
         private float _awaySince = -1f;
+
+        /// <summary>When we last started on a machine someone else still held.</summary>
+        private readonly Dictionary<uint, float> _refusedAt = new Dictionary<uint, float>();
+
+        /// <summary>
+        /// The machine just came free and we are already in it: we got in
+        /// while the last person was still handing it back. Take it now.
+        ///
+        /// Getting out of a car takes the game a second or two, and the mod
+        /// waits two more for the car to be still before letting go. Anyone
+        /// who climbed in during that gap was told "in use", and nothing ever
+        /// asked again, so they sat in a running car that was pinned to the
+        /// last driver's stream and went nowhere.
+        /// </summary>
+        private bool SittingIn(Machine m)
+        {
+            var rig = RigSource != null ? RigSource() : null;
+            return rig != null && rig.Valid && rig.Root != null && m != null && m.Moving != null
+                   && m.Moving != m.Root && rig.Root.IsChildOf(m.Moving);
+        }
+
+        private void ClaimIfStillInside(Machine m)
+        {
+            float at;
+            if (!_refusedAt.TryGetValue(m.Id, out at)) return;
+            _refusedAt.Remove(m.Id);
+            if (!m.LocallyOccupied || Time.time - at > 30f) return;
+
+            var rig = RigSource != null ? RigSource() : null;
+            if (rig == null || !rig.Valid || rig.Root == null) return;
+            bool inside = m.Moving != null && rig.Root.IsChildOf(m.Moving);
+            if (!inside && rig.Mesh != null && m.Root != null
+                && Occupancy.WalkedAway(Vector3.Distance(rig.Mesh.position, m.Root.position))) return;
+
+            Plugin.Log("You're still in " + m.Label + " and it has just come free — taking it.");
+            RequestClaim(m);
+        }
         private float _leavingSince = -1f;
         /// <summary>How long a machine must be still after you say you're done.</summary>
         private const float HandBackAfterLeaving = 2f;

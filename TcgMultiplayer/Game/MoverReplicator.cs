@@ -416,6 +416,33 @@ namespace TcgMultiplayer.Game
         }
 
         /// <summary>
+        /// We are the driver now. Everything goes back as it was, except the
+        /// vehicle's own body, which has to be loose for us to drive it.
+        ///
+        /// "As it was" meant parked: the car was kinematic when we started
+        /// watching the last driver, because that is how the game leaves a
+        /// car nobody is in. Our own claim lands a moment after the game's
+        /// "ENGINE ON" has already let it go, so putting it back pinned the
+        /// car to the road and the second person to drive it got a running
+        /// engine and a car that wouldn't move.
+        /// </summary>
+        public void ReleaseToDrive(Machine m, bool sittingInIt)
+        {
+            if (m == null) return;
+            bool watched = _spectated.ContainsKey(m.Id);
+            Release(m.Id);
+            // Sitting in it counts too: if the car came free and was put back
+            // as parked a moment before our claim, nobody was watching it any
+            // more, and it is just as pinned.
+            if ((!watched && !sittingInIt) || m.Moving == null) return;
+            var rb = m.Moving.GetComponent<Rigidbody>();
+            if (rb == null || !rb.isKinematic) return;
+            rb.isKinematic = false;
+            rb.WakeUp();
+            Plugin.Log("Mover: " + m.Label + " is ours to drive - let its body go.");
+        }
+
+        /// <summary>
         /// Put every body back the way it was, not simply "not kinematic" —
         /// some of them were kinematic to begin with, and turning those loose
         /// drops parts of the vehicle on the floor.

@@ -136,6 +136,90 @@ namespace TcgMultiplayer.Net
                 case "setstate": return SetState(a[0], a[1], a[2]);
                 case "vars": return Vars(a[0], a[1]);
                 case "tf": { var t = Need(a[0]); return PathOf(t) + " pos " + V(t.position) + " lpos " + V(t.localPosition) + " leul " + V(t.localEulerAngles) + " eul " + V(t.eulerAngles) + " frame " + Time.frameCount; }
+                case "ridealong":
+                {
+                    if (Director == null) return "no director";
+                    var m = FindMachine(a[0]);
+                    if (m == null) return "no machine like " + a[0];
+                    Director.RequestRide(m);
+                    return "asked: " + Director.Ride.Status;
+                }
+                case "leaveride": if (Director == null) return "no director"; Director.LeaveRide(); return "left: " + Director.Ride.Status;
+                case "fields":
+                {
+                    var t = Need(a[0]);
+                    var c = t.GetComponent(a[1]);
+                    if (c == null) return "no " + a[1];
+                    var sb = new System.Text.StringBuilder();
+                    const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                    for (var ty = c.GetType(); ty != null && ty != typeof(MonoBehaviour) && ty != typeof(Component); ty = ty.BaseType)
+                        foreach (var f in ty.GetFields(F | System.Reflection.BindingFlags.DeclaredOnly))
+                        {
+                            object v; try { v = f.GetValue(c); } catch { continue; }
+                            if (v is UnityEngine.Object || v is System.Collections.ICollection) continue;
+                            sb.Append(f.Name).Append('=').Append(Convert.ToString(v, CultureInfo.InvariantCulture)).Append("  ");
+                        }
+                    return sb.ToString();
+                }
+                case "push":
+                {
+                    var r = Need(a[0]).GetComponent<Rigidbody>();
+                    if (r == null) return "no rigidbody";
+                    r.WakeUp();
+                    r.AddForce(new Vector3(F(a[1]), F(a[2]), F(a[3])), ForceMode.VelocityChange);
+                    return "pushed; v now " + V(r.velocity);
+                }
+                case "wheels":
+                {
+                    var t = Need(a[0]);
+                    var wt = Type.GetType("UnityEngine.WheelCollider, UnityEngine.VehiclesModule");
+                    if (wt == null) return "no WheelCollider type";
+                    var sb = new System.Text.StringBuilder();
+                    foreach (var w in t.GetComponentsInChildren(wt, true))
+                    {
+                        Func<string, object> P = n => { var pi = wt.GetProperty(n); return pi != null ? pi.GetValue(w, null) : null; };
+                        sb.Append(w.name).Append(!((Collider)w).enabled ? " OFF" : "")
+                          .Append(" motor=").Append(Convert.ToSingle(P("motorTorque")).ToString("0"))
+                          .Append(" brake=").Append(Convert.ToSingle(P("brakeTorque")).ToString("0"))
+                          .Append(" rpm=").Append(Convert.ToSingle(P("rpm")).ToString("0"))
+                          .Append((bool)P("isGrounded") ? " grounded" : " AIR").Append(" | ");
+                    }
+                    return sb.ToString();
+                }
+                case "enable":
+                {
+                    var b = Need(a[0]).GetComponent(a[1]) as Behaviour;
+                    if (b == null) return "no behaviour " + a[1];
+                    b.enabled = a[2] == "1" || a[2] == "true";
+                    return a[1] + ".enabled = " + b.enabled;
+                }
+                case "setkin":
+                {
+                    var r = Need(a[0]).GetComponent<Rigidbody>();
+                    if (r == null) return "no rigidbody";
+                    r.isKinematic = a[1] == "1" || a[1] == "true";
+                    return "isKinematic = " + r.isKinematic;
+                }
+                case "comps":
+                {
+                    var t = Need(a[0]);
+                    var sb = new System.Text.StringBuilder();
+                    foreach (var c in t.GetComponents<Component>())
+                    {
+                        if (c == null) continue;
+                        var b = c as Behaviour; var col = c as Collider;
+                        sb.Append(c.GetType().Name).Append(b != null ? (b.enabled ? "" : " (DISABLED)") : col != null ? (col.enabled ? "" : " (DISABLED)") : "").Append(", ");
+                    }
+                    return sb.ToString();
+                }
+                case "rb":
+                {
+                    var t = Need(a[0]);
+                    var sb = new System.Text.StringBuilder();
+                    foreach (var r in t.GetComponentsInChildren<Rigidbody>(true))
+                        sb.Append(PathOf(r.transform)).Append(r.isKinematic ? " KINEMATIC" : " dynamic").Append(" v=").Append(V(r.velocity)).Append(" c=").Append(r.constraints).Append(r.IsSleeping() ? " asleep" : "").Append(" m=").Append(r.mass).Append(r.detectCollisions ? "" : " nocollide").Append(" pos=").Append(V(r.position)).Append(" drag=").Append(r.drag).Append("/").Append(r.angularDrag).Append(r.useGravity ? "" : " nograv").Append(" interp=").Append(r.interpolation).Append(" com=").Append(V(r.centerOfMass)).Append(" it=").Append(V(r.inertiaTensor)).Append(r.gameObject.activeInHierarchy ? "" : " (off)").AppendLine();
+                    return sb.ToString();
+                }
                 case "rides": return Plugin.Rides != null ? Plugin.Rides.Report() : "no rides";
                 case "sky": return Plugin.Clock != null ? Plugin.Clock.Report() : "no clock";
                 case "globals": return Globals(a.Count > 0 ? a[0] : "");
@@ -825,6 +909,19 @@ namespace TcgMultiplayer.Net
             if (v == null) return "null";
             var o = v as UnityEngine.Object;
             if (o != null) return o.name + " (" + o.GetType().Name + ")";
+            var prop = v as HutongGames.PlayMaker.FsmProperty;
+            if (prop != null)
+            {
+                string val;
+                try
+                {
+                    var pt = prop.PropertyName;
+                    object pv = prop.BoolParameter != null && !prop.BoolParameter.IsNone && prop.BoolParameter.UsesVariable ? (object)("{" + prop.BoolParameter.Name + "}") : null;
+                    val = "bool=" + prop.BoolParameter + " float=" + prop.FloatParameter + " int=" + prop.IntParameter + " str=" + prop.StringParameter + (pv != null ? " " + pv : "");
+                }
+                catch { val = "?"; }
+                return (prop.setProperty ? "SET " : "GET ") + (prop.TargetObject != null && prop.TargetObject.Value != null ? prop.TargetObject.Value.name : "?") + "." + prop.TargetTypeName + "." + prop.PropertyName + "  " + val;
+            }
             var arr = v as Array;
             if (arr != null) { var l = new List<string>(); foreach (var x in arr) l.Add(SafeStr(x)); return "[" + string.Join(", ", l.ToArray()) + "]"; }
             var str = v.ToString();

@@ -45,7 +45,7 @@ namespace TcgMultiplayer.Game
             public bool Live;       // guest side: following someone else's poses
             public bool Moving;     // seen moving here: worth sending when we drive it
             /// <summary>A NavMesh-driven body (the bumper cars' AI cars): ours is held still while the host's drives it.</summary>
-            public Rigidbody Body; public Behaviour Agent; public bool Held;
+            public Rigidbody Body; public Behaviour Agent; public bool Held, WasKinematic;
         }
 
         private static void SetAgentDriving(Behaviour agent, bool drives)
@@ -133,9 +133,31 @@ namespace TcgMultiplayer.Game
             return sb.ToString();
         }
 
+        /// <summary>
+        /// Things outside the carnival that are ridden the same way: the
+        /// player is parented onto them and they move under the rider. The
+        /// bike is the one that matters. It isn't a machine (no card reader,
+        /// no lease), so nothing else streamed it, and anyone watching saw the
+        /// rider float down the road with the bike still parked at the shed.
+        /// Its own body is included; whoever rides it sends it.
+        /// </summary>
+        public static readonly string[][] Ridden =
+        {
+            new[] { "PLAYER_Vehicles/BIKE/BIKE_Vehicle", "BIKE" },
+        };
+
         private void Scan(float now)
         {
             _nextScanAt = now + RescanEvery;
+            for (int i = 0; i < Ridden.Length; i++)
+            {
+                var go = GameObject.Find(Ridden[i][0]);
+                if (go == null || !go.activeInHierarchy) continue;
+                GroupId(Ridden[i][1]);
+                Walk(go.transform, Ridden[i][1], true);
+                Part top;
+                if (_byTransform.TryGetValue(go.transform, out top) && !top.Moving) { top.Moving = true; _moving.Add(top); }
+            }
             var carnival = GameObject.Find(CarnivalPath);
             if (carnival == null) return;
             var root = carnival.transform;
@@ -145,7 +167,7 @@ namespace TcgMultiplayer.Game
                 if (!IsRidePiece(top) || !top.gameObject.activeInHierarchy) continue;
                 var g = GroupOf(top.name);
                 GroupId(g);
-                Walk(top, g);
+                Walk(top, g, false);
             }
             if (_scannedOnce && !_said && _moving.Count > 0)
             {
@@ -155,7 +177,7 @@ namespace TcgMultiplayer.Game
             _scannedOnce = true;
         }
 
-        private void Walk(Transform t, string group)
+        private void Walk(Transform t, string group, bool bodies)
         {
             if (_parts.Count >= MaxParts * 8) return;
             if (t.name == "PLAYER" || t.name.StartsWith("TCGMP_", StringComparison.Ordinal)) return;
@@ -167,7 +189,7 @@ namespace TcgMultiplayer.Game
             if (rb != null)
             {
                 agent = t.GetComponent("NavMeshAgent") as Behaviour;
-                if (agent == null) return;
+                if (agent == null && !bodies) return;
             }
 
             Part part;
@@ -196,7 +218,7 @@ namespace TcgMultiplayer.Game
                 part.LastPos = t.localPosition; part.LastRot = t.localRotation;
             }
 
-            for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i), group);
+            for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i), group, bodies);
         }
 
         /// <summary>Everyone: packets for the rides we drive (empty when it isn't time).</summary>
@@ -251,6 +273,7 @@ namespace TcgMultiplayer.Game
 
         private readonly Dictionary<string, List<Part>> _byGroup = new Dictionary<string, List<Part>>();
         private readonly Dictionary<string, bool> _drives = new Dictionary<string, bool>();
+        private readonly Dictionary<string, bool> _lateDrives = new Dictionary<string, bool>();
 
         /// <summary>Guest: note the host's poses; LateTick lays them in.</summary>
         public void Apply(byte[] data, float now)
@@ -286,19 +309,24 @@ namespace TcgMultiplayer.Game
         public void LateTick(float now)
         {
             if (_parts.Count == 0) return;
+            _lateDrives.Clear();
             foreach (var part in _parts.Values)
             {
                 if (!part.Live || part.T == null) continue;
                 float age = now - part.T1;
-                if (age > 2f)    // host stopped sending: let ours run
+                bool mine;
+                if (!_lateDrives.TryGetValue(part.Group, out mine)) { mine = IDrive != null && IDrive(part.Group); _lateDrives[part.Group] = mine; }
+                // Stopped sending, or it's ours now (we just got on): let ours run.
+                if (age > 2f || mine)
                 {
                     part.Live = false;
-                    if (part.Held) { part.Held = false; if (part.Body != null) part.Body.isKinematic = false; SetAgentDriving(part.Agent, true); }
+                    if (part.Held) { part.Held = false; if (part.Body != null) part.Body.isKinematic = part.WasKinematic; SetAgentDriving(part.Agent, true); }
                     continue;
                 }
                 if (part.Body != null && !part.Held)
                 {
                     part.Held = true;
+                    part.WasKinematic = part.Body.isKinematic;
                     part.Body.isKinematic = true;
                     SetAgentDriving(part.Agent, false);
                 }

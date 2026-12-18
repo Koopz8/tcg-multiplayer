@@ -254,6 +254,7 @@ namespace TcgMultiplayer
             _world = new WorldState(_session);
             _world.Configure(pWorldPrefixes.Value);
             _world.ProtectGuestProgression = _pProtectGuest.Value;
+            _world.VehiclesChanged = () => _machines.RebuildAt = Time.time + 1.5f;
             _overlay = new Overlay(_session, _avatars, _machines, _world) { Visible = _pOpenOnStart.Value, Tester = _pTesterMode.Value };
             _overlay.OnTesterChanged = on => { _pTesterMode.Value = on; MelonPreferences.Save(); };
 
@@ -320,9 +321,28 @@ namespace TcgMultiplayer
         private Action _doMachinesLate, _doRidesLate;
 
         /// <summary>Does this window drive the ride called <paramref name="group"/>? Its booth's owner does; a free ride is the host's.</summary>
+        private PlayMakerFSM _bikeFsm;
+
+        /// <summary>We're on the bike: the game has parented us onto it, or its riding state is running.</summary>
+        private bool OnTheBike()
+        {
+            if (_bikeFsm == null)
+            {
+                var go = GameObject.Find(RideSync.Ridden[0][0]);
+                if (go == null) return false;
+                foreach (var f in go.GetComponents<PlayMakerFSM>())
+                    if (f != null && f.FsmName == "Consume FSM") { _bikeFsm = f; break; }
+                if (_bikeFsm == null) return false;
+            }
+            var me = _avatars != null && _avatars.Rig != null ? _avatars.Rig.Root : null;
+            if (me != null && me.IsChildOf(_bikeFsm.transform)) return true;
+            return _bikeFsm.ActiveStateName == "RIDING COG Moving";
+        }
+
         private bool RideIsMine(string group)
         {
             if (_session == null || _session.State != SessionState.InLobby) return false;
+            if (group == "BIKE") return OnTheBike();
             foreach (var m in _machines.AllMachines)
             {
                 if (m.Root == null || !m.Root.name.StartsWith("RIDE_", StringComparison.Ordinal)) continue;
