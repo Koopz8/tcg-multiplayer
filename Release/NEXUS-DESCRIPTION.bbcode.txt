@@ -14,7 +14,9 @@ unofficial fan mod, nothing to do with devotid. everyone needs their own copy of
 [*]tickets and prizes a friend wins show up on the floor for everyone. only they can pick them up.
 [*]everyone keeps their own money, tickets, prizes and inventory. watching a friend win doesn't pay you.
 [*]unlocks, doors and vehicles are shared while you play together.
-[*]vehicles actually drive for everyone. ride along in a car a friend is driving (F7).
+[*]vehicles actually drive for everyone. golf cart, van, lambo, superkart and the bike. take turns driving, ride along in a car a friend is driving (F7).
+[*]one island for everyone: same time of day, weather and day count, same traffic and bus, same carnival rides spinning, same bad bots coming after whoever's closest.
+[*]survival unlocks (mall, ufo, larry's, bunker and the rest) open up for everyone the moment anyone pays them off.
 [*]monitor picker - the game has no setting for which screen it opens on, so the F9 panel has one. pick a monitor, tell it to remember, done. F8 cycles.
 [/list]
 
@@ -47,9 +49,8 @@ F9 panel · F7 ride along · F8 move game to next monitor · F10 self check · F
 [size=4][b]known stuff[/b][/size]
 [list]
 [*]no host migration. host leaves, session ends (cleanly, nobody loses anything).
-[*]npcs aren't synced.
-[*]watching stackem up and speed drop's dropping balls doesn't work yet. every other machine in larry's arcade does.
-[*]the carnival games outside haven't been checked with two people yet.
+[*]the robot helpers you program (nanny bot, stinky jimmy, scoop) run on each player's own screen, since they earn money for whoever runs them.
+[*]the random stuff lying around the island comes from each player's own save, so you won't see the same items.
 [*]a coin game update will probably break it until I update.
 [*]no voice chat, use discord.
 [*]beta. weird corners of the game haven't been tried with two people. tell me what you find.

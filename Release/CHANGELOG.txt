@@ -1,8 +1,8 @@
 CHANGELOG
 =========
 
-Next (beta, not released yet)
------------------------------
+0.17.0 (beta)
+-------------
 * Speed Drop's balls show for the person watching now. They were getting
   built on your screen and then deleted by the game a fifth of a second
   later, so all you ever saw was an empty machine.
